@@ -25,6 +25,7 @@ import (
 	"github.com/mostlygeek/llama-swap/internal/hw"
 	"github.com/mostlygeek/llama-swap/internal/logmon"
 	"github.com/mostlygeek/llama-swap/internal/mcptools/sourcecode"
+	"github.com/mostlygeek/llama-swap/internal/netinfo"
 	"github.com/mostlygeek/llama-swap/internal/perf"
 	"github.com/mostlygeek/llama-swap/internal/perf/monitor"
 	"github.com/mostlygeek/llama-swap/internal/process"
@@ -294,6 +295,9 @@ func main() {
 		os.Exit(1)
 	}
 
+	netReporter := netinfo.New(listenAddr, useTLS)
+	initialSrv.SetNetInfo(netReporter)
+
 	var configEditor *configedit.Editor
 	if *flagEditConfig {
 		configEditor = &configedit.Editor{ConfigPath: *flagConfig, ConfigDir: *flagConfigDir, Watching: *flagWatchConfig}
@@ -410,6 +414,7 @@ func main() {
 			return
 		}
 
+		newSrv.SetNetInfo(netReporter)
 		if configEditor != nil {
 			newSrv.SetConfigEditor(configEditor)
 		}
