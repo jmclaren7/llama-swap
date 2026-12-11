@@ -3,6 +3,7 @@
   import { capabilityLabels } from "../../lib/capabilities";
   import * as Card from "$lib/components/ui/card/index.js";
   import Tag from "../Tag.svelte";
+  import ModelAliasesCard from "./ModelAliasesCard.svelte";
 
   interface Props {
     model: Model;
@@ -32,3 +33,10 @@
     {/if}
   </Card.Content>
 </Card.Root>
+
+<!-- Peer models are defined on another llama-swap; their aliases are not in this config. -->
+{#if !model.peerID}
+  <div class="mt-3 sm:mt-4">
+    <ModelAliasesCard {model} />
+  </div>
+{/if}

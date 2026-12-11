@@ -19,6 +19,7 @@ import (
 
 	"github.com/mostlygeek/llama-swap/docs"
 	"github.com/mostlygeek/llama-swap/internal/config"
+	"github.com/mostlygeek/llama-swap/internal/configedit"
 	"github.com/mostlygeek/llama-swap/internal/docagent"
 	"github.com/mostlygeek/llama-swap/internal/event"
 	"github.com/mostlygeek/llama-swap/internal/hw"
@@ -150,6 +151,7 @@ func main() {
 	flagListenTailcat := flag.String("listen-tailcat", "", "path to Tailcat server PrivateKey JSON file")
 	flagVersion := flag.Bool("version", false, "show version and exit")
 	flagWatchConfig := flag.Bool("watch-config", false, "reload config on file change")
+	flagEditConfig := flag.Bool("edit-config", false, "let the API and web UI change the config files")
 	flagValidate := flag.Bool("validate", false, "validate the config file and exit (without starting the server)")
 	flag.Parse()
 
@@ -292,6 +294,12 @@ func main() {
 		os.Exit(1)
 	}
 
+	var configEditor *configedit.Editor
+	if *flagEditConfig {
+		configEditor = &configedit.Editor{ConfigPath: *flagConfig, ConfigDir: *flagConfigDir, Watching: *flagWatchConfig}
+		initialSrv.SetConfigEditor(configEditor)
+	}
+
 	// activeSrv is swapped atomically during hot reload.
 	var activeMu sync.RWMutex
 	activeSrv := initialSrv
@@ -402,6 +410,9 @@ func main() {
 			return
 		}
 
+		if configEditor != nil {
+			newSrv.SetConfigEditor(configEditor)
+		}
 		if currentTailcat != nil {
 			newSrv.SetTailcatAddress(currentTailcat.Address())
 			// The listener is never restarted: connected Tailcat clients do not
@@ -436,6 +447,10 @@ func main() {
 		})
 
 		proxyLog.Info("configuration reloaded")
+	}
+
+	if configEditor != nil {
+		configEditor.Reload = reload
 	}
 
 	watcherCtx, watcherCancel := context.WithCancel(context.Background())
