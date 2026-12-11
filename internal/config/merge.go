@@ -32,48 +32,26 @@ var identityMapPaths = map[string]bool{
 // merged in sorted filename order. The merged document is passed through the
 // existing LoadConfigFromReader pipeline unchanged.
 func LoadConfigSources(configPath, configDir string) (Config, error) {
-	if configPath == "" && configDir == "" {
-		return Config{}, fmt.Errorf("at least one of -config or -config-dir must be provided")
-	}
+	return LoadConfigSourcesWith(configPath, configDir, nil)
+}
 
-	var sourcePaths []string
-
-	if configPath != "" {
-		sourcePaths = append(sourcePaths, configPath)
-	}
-
-	if configDir != "" {
-		dirFiles, err := listYAMLFiles(configDir)
-		if err != nil {
-			return Config{}, fmt.Errorf("-config-dir %s: %w", configDir, err)
-		}
-
-		if configPath != "" {
-			absConfig, err := filepath.Abs(configPath)
-			if err != nil {
-				return Config{}, fmt.Errorf("failed to resolve -config path: %w", err)
-			}
-			for _, f := range dirFiles {
-				absF, err := filepath.Abs(f)
-				if err != nil {
-					return Config{}, fmt.Errorf("failed to resolve config dir file %s: %w", f, err)
-				}
-				if absConfig == absF {
-					return Config{}, fmt.Errorf("-config path %s is also present in -config-dir %s; remove it from one", configPath, configDir)
-				}
-			}
-		}
-
-		sourcePaths = append(sourcePaths, dirFiles...)
-	}
-
-	if len(sourcePaths) == 0 {
-		return Config{}, fmt.Errorf("no configuration sources found")
+// LoadConfigSourcesWith is LoadConfigSources with the contents of some source
+// files replaced by replace, keyed by the paths SourceFiles returns. It lets
+// a config edit be validated through the whole pipeline before it is written.
+func LoadConfigSourcesWith(configPath, configDir string, replace map[string][]byte) (Config, error) {
+	sourcePaths, err := SourceFiles(configPath, configDir)
+	if err != nil {
+		return Config{}, err
 	}
 
 	var merged *yaml.Node
 	for _, p := range sourcePaths {
-		node, err := parseSource(p)
+		var node *yaml.Node
+		if data, ok := replace[p]; ok {
+			node, err = parseSourceData(p, data)
+		} else {
+			node, err = parseSource(p)
+		}
 		if err != nil {
 			return Config{}, err
 		}
@@ -100,6 +78,51 @@ func LoadConfigSources(configPath, configDir string) (Config, error) {
 		return Config{}, fmt.Errorf("failed to marshal merged config: %w", err)
 	}
 	return LoadConfigFromReader(strings.NewReader(string(out)))
+}
+
+// SourceFiles lists the files LoadConfigSources reads, in merge order: the
+// -config file first, then the *.yml/*.yaml files directly under -config-dir
+// in sorted filename order.
+func SourceFiles(configPath, configDir string) ([]string, error) {
+	if configPath == "" && configDir == "" {
+		return nil, fmt.Errorf("at least one of -config or -config-dir must be provided")
+	}
+
+	var sourcePaths []string
+
+	if configPath != "" {
+		sourcePaths = append(sourcePaths, configPath)
+	}
+
+	if configDir != "" {
+		dirFiles, err := listYAMLFiles(configDir)
+		if err != nil {
+			return nil, fmt.Errorf("-config-dir %s: %w", configDir, err)
+		}
+
+		if configPath != "" {
+			absConfig, err := filepath.Abs(configPath)
+			if err != nil {
+				return nil, fmt.Errorf("failed to resolve -config path: %w", err)
+			}
+			for _, f := range dirFiles {
+				absF, err := filepath.Abs(f)
+				if err != nil {
+					return nil, fmt.Errorf("failed to resolve config dir file %s: %w", f, err)
+				}
+				if absConfig == absF {
+					return nil, fmt.Errorf("-config path %s is also present in -config-dir %s; remove it from one", configPath, configDir)
+				}
+			}
+		}
+
+		sourcePaths = append(sourcePaths, dirFiles...)
+	}
+
+	if len(sourcePaths) == 0 {
+		return nil, fmt.Errorf("no configuration sources found")
+	}
+	return sourcePaths, nil
 }
 
 // listYAMLFiles returns the top-level *.yml and *.yaml files in dir, sorted by
@@ -136,6 +159,10 @@ func parseSource(path string) (*yaml.Node, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to read config %s: %w", path, err)
 	}
+	return parseSourceData(path, data)
+}
+
+func parseSourceData(path string, data []byte) (*yaml.Node, error) {
 	yamlStr, err := substituteEnvMacros(string(data))
 	if err != nil {
 		return nil, fmt.Errorf("config %s: %w", path, err)
