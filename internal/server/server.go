@@ -17,6 +17,7 @@ import (
 	"github.com/mostlygeek/llama-swap/internal/capcompat"
 	"github.com/mostlygeek/llama-swap/internal/chain"
 	"github.com/mostlygeek/llama-swap/internal/config"
+	"github.com/mostlygeek/llama-swap/internal/configedit"
 	"github.com/mostlygeek/llama-swap/internal/docagent"
 	"github.com/mostlygeek/llama-swap/internal/event"
 	"github.com/mostlygeek/llama-swap/internal/hint"
@@ -104,6 +105,7 @@ type Server struct {
 	shutdownFn     context.CancelFunc
 	shuttingDown   atomic.Bool
 	tailcatAddress atomic.Pointer[string]
+	configEditor   atomic.Pointer[configedit.Editor]
 }
 
 func (s *Server) SetTailcatAddress(address string) {
@@ -603,6 +605,8 @@ func (s *Server) routes() {
 	rt.handleFunc("POST /api/models/pause/{model...}", grant.Operator, s.handleAPIPause)
 	rt.handleFunc("POST /api/models/resume", grant.Operator, s.handleAPIResume)
 	rt.handleFunc("POST /api/models/resume/{model...}", grant.Operator, s.handleAPIResume)
+	rt.handleFunc("GET /api/aliases/{model...}", grant.Operator, s.handleAPIGetAliases)
+	rt.handleFunc("PUT /api/aliases/{model...}", grant.Operator, s.handleAPISetAliases)
 	rt.handleFunc("GET /api/profiles", grant.Operator, s.handleAPIProfiles)
 	rt.handleFunc("PUT /api/profiles/active", grant.Operator, s.handleAPIActiveProfile)
 	rt.handleFunc("POST /api/inflight/{id}/cancel", grant.Operator, s.handleAPICancelInflight)
