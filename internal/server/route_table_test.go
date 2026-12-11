@@ -70,6 +70,7 @@ func TestServer_RouteAccess(t *testing.T) {
 		"GET /api/performance":               operator,
 		"GET /api/version":                   operator,
 		"GET /api/hardware":                  operator,
+		"GET /api/network":                   operator,
 		"GET /api/tailcat":                   operator,
 		"GET /api/peers":                     operator,
 		"POST /api/peers/{peer}/refresh":     operator,
