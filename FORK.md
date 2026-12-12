@@ -1,0 +1,81 @@
+# About this fork
+
+This is a personal fork of llama-swap that tracks upstream closely and adds a
+small set of dashboard features for running a single home-lab instance: editing
+model aliases from the web UI, and a Network page showing which URLs (LAN and
+Tailscale) clients can use to reach the server. Everything else follows
+upstream; the fork is rebased onto upstream's `main` regularly, and each fork
+change is kept as one commit on top of it.
+
+- Upstream: https://github.com/mostlygeek/llama-swap
+- Tracked branch: `main`
+- Last rebase: 2026-12-12, onto upstream `ec7239b6` (`internal/config: reject a group member that is not a defined model (#1457)`)
+- Backup of the pre-rebase fork tip: branch `rebase-backup-2026-12-12` (`8657cc38`)
+
+## Active changes
+
+### Edit model aliases from the API and web UI
+
+Opt-in `-edit-config` flag that lets `GET`/`PUT /api/aliases/{model...}` and an
+Aliases card on the model Details tab change a model's aliases in the config
+file that defines it. Only the alias lines are spliced, so comments and
+formatting survive; the edited config is loaded through the full pipeline
+before it is written. Without the flag the server stays read-only.
+
+Rationale: change aliases without a shell on the host.
+
+Files: `internal/configedit/`, `internal/config/merge.go`,
+`internal/server/aliases.go`, `internal/server/aliases_test.go`,
+`internal/server/server.go`, `internal/server/route_table_test.go`,
+`llama-swap.go`, `ui/src/lib/aliasApi.ts`, `ui/src/lib/aliasApi.test.ts`,
+`ui/src/components/model/ModelAliasesCard.svelte`,
+`ui/src/components/model/ModelDetailsTab.svelte`,
+`docs/kb/guides/configuration/editing-aliases.md`.
+
+### Network page: addresses and Tailscale status
+
+`GET /api/network` and a Network page listing the base URLs the instance can
+be reached on (Tailscale name/address, LAN, configured host, loopback) with copy
+buttons, plus Tailscale status from `tailscale status --json` (no new Go
+dependency).
+
+Rationale: answer "what URL do I give a client" from the dashboard.
+
+Files: `internal/netinfo/`, `internal/server/network.go`,
+`internal/server/network_test.go`, `internal/server/server.go`,
+`internal/server/route_table_test.go`, `llama-swap.go`, `ui/src/App.svelte`,
+`ui/src/components/AppSidebar.svelte`, `ui/src/lib/networkApi.ts`,
+`ui/src/lib/networkApi.test.ts`, `ui/src/routes/Network.svelte`.
+
+### Fork documentation
+
+This file and the fork notice at the top of `README.md`.
+
+## Adaptations made in the 2026-12-12 rebase
+
+- Upstream moved routes to a grant-based router (`rt.handleFunc(path, grant, h)`,
+  #1420/#1429). The fork's `/api/aliases/{model...}` (GET, PUT) and
+  `/api/network` routes were re-registered with `grant.Operator`, matching the
+  other `/api/*` UI routes, and added to `TestServer_RouteAccess`.
+- Upstream replaced browser Basic auth with an API-key session sign-in (#1429)
+  and UI requests now go through `apiFetch` in `ui/src/lib/uiAuth.ts`.
+  `aliasApi.ts` and `networkApi.ts` were switched from raw `fetch` to
+  `apiFetch` so they carry the UI session header and trigger re-sign-in on 401/403.
+
+## Superseded changes
+
+None. Upstream added alias validation (#1425, #1447, #1454) but no way to edit
+aliases, and no network/Tailscale address page.
+
+## Undocumented changes
+
+None found. Before this rebase there was no FORK.md; intent was reconstructed
+from the two fork commits (`a5ccab2`, `8657cc3`), which account for the entire
+diff from the merge-base `866f043`.
+
+## GitHub workflows
+
+The fork adds no workflows and changes none. Upstream's workflows (releases,
+container publishing, chart publishing) target upstream's registries and
+secrets and are expected to fail or no-op on this fork; they are left
+unchanged to keep the rebase clean.
