@@ -1,3 +1,6 @@
+> [!NOTE]
+> This is a fork of [mostlygeek/llama-swap](https://github.com/mostlygeek/llama-swap). See [FORK.md](FORK.md) for what it changes and how it tracks upstream.
+
 ![llama-swap header image](docs/assets/hero5.webp)
 ![GitHub Downloads (all assets, all releases)](https://img.shields.io/github/downloads/mostlygeek/llama-swap/total)
 ![GitHub Actions Workflow Status](https://img.shields.io/github/actions/workflow/status/mostlygeek/llama-swap/go-ci.yml)
