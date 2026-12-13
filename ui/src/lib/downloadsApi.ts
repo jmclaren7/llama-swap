@@ -91,7 +91,7 @@ async function errorMessage(response: Response): Promise<string> {
   return `HTTP ${response.status}`;
 }
 
-async function check(response: Response): Promise<Response> {
+export async function check(response: Response): Promise<Response> {
   if (!response.ok) throw new DownloadError(await errorMessage(response), response.status);
   return response;
 }
@@ -248,6 +248,10 @@ export interface AddModelRequest {
   name?: string;
   description?: string;
   capacities?: Record<string, number>;
+  /** Seconds idle before unloading; left out, the copied model's. */
+  ttl?: number;
+  /** llama-server options to set in the copied cmd, by option key. "" takes one out. */
+  options?: Record<string, string>;
 }
 
 async function postModel(path: string, request: AddModelRequest, signal?: AbortSignal): Promise<ModelDraft> {
@@ -274,14 +278,15 @@ export function addModel(request: AddModelRequest): Promise<ModelDraft> {
 const splitPart = /-(\d{5})-of-(\d{5})\.gguf$/i;
 
 /**
- * Whether a listed file can become a model: a finished GGUF that no model
- * uses, by its first part when it is split. Vision projectors are loaded
- * beside a model, not as one.
+ * Whether a listed file can become a model: a finished GGUF, by its first
+ * part when it is split. A file a model already uses can be added again,
+ * which is how one file gets a second configuration. Vision projectors are
+ * loaded beside a model, not as one.
  */
 export function canAddFile(file: LocalFile): boolean {
   const name = file.path.slice(file.path.lastIndexOf("/") + 1).toLowerCase();
-  if (file.partial || file.busy || file.used_by.length > 0 || !name.endsWith(".gguf")) return false;
-  if (name.includes("mmproj")) return false;
+  if (file.partial || file.busy || !name.endsWith(".gguf")) return false;
+  if (name.includes("mmproj") || file.info?.kind === "projector") return false;
   const part = splitPart.exec(name);
   return part === null || Number(part[1]) === 1;
 }
