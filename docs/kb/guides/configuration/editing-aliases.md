@@ -10,7 +10,9 @@ updated: 2026-12-10
 # Editing aliases from the web UI and API
 
 llama-swap reads its config and normally never writes it. Started with
-`-edit-config`, it may change one thing: the `aliases` list of a model.
+`-edit-config`, it may change the `aliases` list of a model. Together with
+`-models-dir` it may also add a model for a downloaded file, as a copy of an
+existing model's block (see `guides/operations/downloading-models`).
 
 ```bash
 llama-swap -config config.yaml -watch-config -edit-config

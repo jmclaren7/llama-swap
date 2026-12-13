@@ -1,0 +1,465 @@
+package configedit
+
+import (
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode"
+
+	"github.com/mostlygeek/llama-swap/internal/config"
+	"gopkg.in/yaml.v3"
+)
+
+var (
+	ErrInvalidModel = errors.New("invalid model")
+	ErrModelExists  = errors.New("model ID in use")
+)
+
+var (
+	// modelArgPattern finds the model file in a cmd. It is used on the text
+	// as written and on the cmd the loader produced, so both name the same
+	// argument.
+	modelArgPattern = regexp.MustCompile(`(?:^|\s)(?:-m|--model)(?:\s+|=)(\S+)`)
+	// A value outside this set could end the argument early or start a
+	// comment once it is part of a cmd.
+	modelArgValue = regexp.MustCompile(`^[A-Za-z0-9._/+@=:\\${}-]+$`)
+	capacityLine  = regexp.MustCompile(`^(\s*[^\s#][^#]*?:\s*)(\d+)\s*(?:#.*)?$`)
+	plainKey      = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9._/@+-]*$`)
+)
+
+// ModelArg returns the value of a cmd's -m or --model argument.
+func ModelArg(cmd string) (string, bool) {
+	m := modelArgPattern.FindStringSubmatch(cmd)
+	if m == nil || strings.ContainsAny(m[1], `"'`) {
+		return "", false
+	}
+	return m[1], true
+}
+
+// Capacity is one line of a model's capacities.
+type Capacity struct {
+	Pool  string `json:"pool"`
+	Value int    `json:"value"`
+}
+
+// Template is what AddModel can copy from a model.
+type Template struct {
+	ID     string
+	Source string
+	// ModelArg is the cmd's model file as written, macros not expanded.
+	ModelArg   string
+	Capacities []Capacity
+}
+
+// Addition is a model to add as a copy of another model's block. Only the
+// fields here differ from the copied block, so an addition cannot introduce
+// a command the config does not already run.
+type Addition struct {
+	ID          string
+	From        string
+	Name        string
+	Description string
+	// ModelArg replaces the copied cmd's model file.
+	ModelArg string
+	// Capacities replaces copied values pool by pool. The comments on the
+	// copied lines describe another model, so they are dropped either way
+	// and CapacityNote, if set, takes their place.
+	Capacities   map[string]int
+	CapacityNote string
+	// Check sees the new model as the loader produced it, before anything
+	// is written.
+	Check func(config.ModelConfig) error
+}
+
+type Added struct {
+	ID     string `json:"id"`
+	Source string `json:"source"`
+	// Block is the text added to Source.
+	Block string `json:"block"`
+}
+
+// block is a model's lines in a source file.
+type block struct {
+	f         *sourceFile
+	keyIndent string
+	indent    string
+	quoted    bool
+	// end is the index of the first line after the block.
+	end int
+	// body is the lines under the model's ID, without their indentation.
+	body []string
+}
+
+type segment struct {
+	key string
+	// The segment is body[start:end]; start includes the comment lines
+	// directly above the key.
+	start, end int
+	keyLine    int
+	value      *yaml.Node
+}
+
+func hasAnchor(n *yaml.Node) bool {
+	if n.Anchor != "" || n.Kind == yaml.AliasNode {
+		return true
+	}
+	return slices.ContainsFunc(n.Content, hasAnchor)
+}
+
+func leadingSpaces(s string) int {
+	return len(s) - len(strings.TrimLeft(s, " "))
+}
+
+func findBlock(files []*sourceFile, id string) (*block, error) {
+	f, key, model, err := findModel(files, id)
+	if err != nil {
+		return nil, err
+	}
+	if model.Kind != yaml.MappingNode || model.Style&yaml.FlowStyle != 0 || len(model.Content) == 0 {
+		return nil, fmt.Errorf("%w: model %q is not written as a block of keys", ErrUnsupported, id)
+	}
+	first := model.Content[0]
+	if first.Line <= key.Line {
+		return nil, fmt.Errorf("%w: the keys of model %q start on the same line as its ID", ErrUnsupported, id)
+	}
+	if hasAnchor(model) {
+		return nil, fmt.Errorf("%w: model %q uses YAML anchors", ErrUnsupported, id)
+	}
+
+	// The block runs to the next model, or to whatever follows the models
+	// mapping. Blank lines and comments no deeper than the ID in front of
+	// that point belong to what comes next.
+	next := len(f.lines)
+	siblings := f.models.Content
+	for i := 0; i+1 < len(siblings); i += 2 {
+		if siblings[i] != key {
+			continue
+		}
+		if i+2 < len(siblings) {
+			next = siblings[i+2].Line - 1
+		} else if f.root != nil {
+			for j := 0; j+3 < len(f.root.Content); j += 2 {
+				if f.root.Content[j+1] == f.models {
+					next = f.root.Content[j+2].Line - 1
+				}
+			}
+		}
+	}
+	end := next
+	for end > key.Line {
+		line := strings.TrimRight(f.lines[end-1], "\r")
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || (strings.HasPrefix(trimmed, "#") && leadingSpaces(line) <= key.Column-1) {
+			end--
+			continue
+		}
+		break
+	}
+
+	b := &block{
+		f:         f,
+		keyIndent: strings.Repeat(" ", key.Column-1),
+		indent:    strings.Repeat(" ", first.Column-1),
+		quoted:    key.Style&(yaml.DoubleQuotedStyle|yaml.SingleQuotedStyle) != 0,
+		end:       end,
+	}
+	for _, line := range f.lines[key.Line:end] {
+		line = strings.TrimRight(line, "\r")
+		b.body = append(b.body, line[min(leadingSpaces(line), len(b.indent)):])
+	}
+	return b, nil
+}
+
+func (b *block) segments() ([]segment, error) {
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte(strings.Join(b.body, "\n")), &doc); err != nil {
+		return nil, fmt.Errorf("%w: the model's block does not parse on its own: %v", ErrUnsupported, err)
+	}
+	if doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return nil, fmt.Errorf("%w: the model's block is not a mapping", ErrUnsupported)
+	}
+	m := doc.Content[0]
+	var segs []segment
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		k := m.Content[i]
+		start, floor := k.Line-1, 0
+		if len(segs) > 0 {
+			floor = segs[len(segs)-1].keyLine + 1
+		}
+		for start > floor && strings.HasPrefix(b.body[start-1], "#") {
+			start--
+		}
+		if len(segs) == 0 {
+			start = 0
+		} else {
+			segs[len(segs)-1].end = start
+		}
+		segs = append(segs, segment{key: k.Value, start: start, end: len(b.body), keyLine: k.Line - 1, value: m.Content[i+1]})
+	}
+	return segs, nil
+}
+
+func (b *block) capacities(s segment) ([]Capacity, error) {
+	unsupported := fmt.Errorf("%w: capacities must be one \"pool: number\" per line", ErrUnsupported)
+	if s.value.Kind != yaml.MappingNode || s.value.Style&yaml.FlowStyle != 0 {
+		return nil, unsupported
+	}
+	var out []Capacity
+	for i := 0; i+1 < len(s.value.Content); i += 2 {
+		k, v := s.value.Content[i], s.value.Content[i+1]
+		n, err := strconv.Atoi(v.Value)
+		if err != nil || v.Kind != yaml.ScalarNode || k.Line != v.Line || !capacityLine.MatchString(b.body[v.Line-1]) {
+			return nil, unsupported
+		}
+		out = append(out, Capacity{Pool: k.Value, Value: n})
+	}
+	return out, nil
+}
+
+func (b *block) template(id string) (Template, error) {
+	segs, err := b.segments()
+	if err != nil {
+		return Template{}, err
+	}
+	t := Template{ID: id, Source: b.f.path}
+	for _, s := range segs {
+		switch s.key {
+		case "cmd":
+			if s.value.Kind != yaml.ScalarNode {
+				return Template{}, fmt.Errorf("%w: cmd is not text", ErrUnsupported)
+			}
+			arg, ok := ModelArg(strings.Join(b.body[s.keyLine:s.end], "\n"))
+			if !ok {
+				return Template{}, fmt.Errorf("%w: the cmd of model %q has no -m or --model argument to replace", ErrUnsupported, id)
+			}
+			t.ModelArg = arg
+		case "capacities":
+			if t.Capacities, err = b.capacities(s); err != nil {
+				return Template{}, err
+			}
+		}
+	}
+	if t.ModelArg == "" {
+		return Template{}, fmt.Errorf("%w: model %q has no cmd", ErrUnsupported, id)
+	}
+	return t, nil
+}
+
+// derive returns the body of the new model: the copied block with the
+// identity keys replaced and the model file and capacities swapped.
+func (b *block) derive(a Addition) ([]string, error) {
+	segs, err := b.segments()
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	if a.Name != "" {
+		out = append(out, "name: "+quote(a.Name))
+	}
+	if a.Description != "" {
+		out = append(out, "description: "+quote(a.Description))
+	}
+	pools := map[string]bool{}
+	for _, s := range segs {
+		lines := slices.Clone(b.body[s.start:s.end])
+		switch s.key {
+		case "name", "description", "aliases":
+			continue
+		case "cmd":
+			text := strings.Join(lines[s.keyLine-s.start:], "\n")
+			loc := modelArgPattern.FindStringSubmatchIndex(text)
+			text = text[:loc[2]] + a.ModelArg + text[loc[3]:]
+			lines = append(lines[:s.keyLine-s.start], strings.Split(text, "\n")...)
+		case "capacities":
+			current, err := b.capacities(s)
+			if err != nil {
+				return nil, err
+			}
+			for i := 0; i+1 < len(s.value.Content); i += 2 {
+				c := current[i/2]
+				pools[c.Pool] = true
+				if v, ok := a.Capacities[c.Pool]; ok {
+					c.Value = v
+				}
+				at := s.value.Content[i+1].Line - 1 - s.start
+				line := capacityLine.FindStringSubmatch(lines[at])[1] + strconv.Itoa(c.Value)
+				if a.CapacityNote != "" {
+					line += "   # " + a.CapacityNote
+				}
+				lines[at] = line
+			}
+		}
+		out = append(out, lines...)
+	}
+	for pool := range a.Capacities {
+		if !pools[pool] {
+			return nil, fmt.Errorf("%w: model %q declares no capacity in pool %q", ErrInvalidModel, a.From, pool)
+		}
+	}
+	for len(out) > 0 && strings.TrimSpace(out[len(out)-1]) == "" {
+		out = out[:len(out)-1]
+	}
+	return out, nil
+}
+
+func checkLabel(what, s string, limit int) error {
+	if len(s) > limit {
+		return fmt.Errorf("%w: the %s is longer than %d bytes", ErrInvalidModel, what, limit)
+	}
+	if strings.ContainsFunc(s, unicode.IsControl) {
+		return fmt.Errorf("%w: the %s must be one line of text", ErrInvalidModel, what)
+	}
+	return nil
+}
+
+func (a Addition) validate() error {
+	if !aliasPattern.MatchString(a.ID) {
+		return fmt.Errorf("%w: ID %q (use letters, digits and . _ : / @ + -, starting with a letter or digit)", ErrInvalidModel, a.ID)
+	}
+	if !modelArgValue.MatchString(a.ModelArg) {
+		return fmt.Errorf("%w: the file path %q has characters that are not safe in a cmd; rename the file", ErrInvalidModel, a.ModelArg)
+	}
+	if err := checkLabel("name", a.Name, 200); err != nil {
+		return err
+	}
+	if err := checkLabel("description", a.Description, 1000); err != nil {
+		return err
+	}
+	if err := checkLabel("capacity note", a.CapacityNote, 200); err != nil {
+		return err
+	}
+	for pool, v := range a.Capacities {
+		if v < 0 {
+			return fmt.Errorf("%w: the capacity in pool %q is negative", ErrInvalidModel, pool)
+		}
+	}
+	return nil
+}
+
+// Templates lists the models AddModel can copy, in the order they are
+// written. Models written in a way this package does not copy are left out.
+func (e *Editor) Templates() ([]Template, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	files, err := e.load()
+	if err != nil {
+		return nil, err
+	}
+	var out []Template
+	for _, f := range files {
+		if f.models == nil {
+			continue
+		}
+		for i := 0; i+1 < len(f.models.Content); i += 2 {
+			id := f.models.Content[i].Value
+			b, err := findBlock(files, id)
+			if err != nil {
+				continue
+			}
+			if t, err := b.template(id); err == nil {
+				out = append(out, t)
+			}
+		}
+	}
+	return out, nil
+}
+
+// AddModel writes a new model directly below the one it copies, so it lands
+// in the same file and the same section of it. With write unset it stops
+// after every check and returns the text it would have added.
+func (e *Editor) AddModel(a Addition, write bool) (Added, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	if err := a.validate(); err != nil {
+		return Added{}, err
+	}
+	if _, err := config.LoadConfigSources(e.ConfigPath, e.ConfigDir); err != nil {
+		return Added{}, fmt.Errorf("%w: the config on disk does not load, fix it first: %v", ErrUnsupported, err)
+	}
+	files, err := e.load()
+	if err != nil {
+		return Added{}, err
+	}
+	for _, f := range files {
+		for id, other := range modelNodes(f) {
+			if id == a.ID {
+				return Added{}, fmt.Errorf("%w: %q is already a model", ErrModelExists, a.ID)
+			}
+			if items, err := aliasItems(other.value); err == nil && slices.Contains(values(items), a.ID) {
+				return Added{}, fmt.Errorf("%w: %q is an alias of model %q", ErrModelExists, a.ID, id)
+			}
+		}
+	}
+
+	tpl, err := findBlock(files, a.From)
+	if err != nil {
+		return Added{}, err
+	}
+	if _, err := tpl.template(a.From); err != nil {
+		return Added{}, err
+	}
+	body, err := tpl.derive(a)
+	if err != nil {
+		return Added{}, err
+	}
+
+	key := quote(a.ID)
+	if !tpl.quoted && plainKey.MatchString(a.ID) && !slices.Contains([]string{"true", "false", "null", "yes", "no", "on", "off", "y", "n"}, strings.ToLower(a.ID)) {
+		key = a.ID
+	}
+	text := []string{tpl.keyIndent + key + ":"}
+	for _, line := range body {
+		if line != "" {
+			line = tpl.indent + line
+		}
+		text = append(text, line)
+	}
+	f := tpl.f
+	insert := []string{f.eol("")}
+	for _, line := range text {
+		insert = append(insert, f.eol(line))
+	}
+	f.apply([]edit{{line: tpl.end, insert: insert}})
+	data := f.text()
+
+	cfg, err := config.LoadConfigSourcesWith(e.ConfigPath, e.ConfigDir, map[string][]byte{f.path: data})
+	if err != nil {
+		return Added{}, fmt.Errorf("%w: the config would not load with the new model: %v", ErrInvalidModel, err)
+	}
+	model, found := cfg.Models[a.ID]
+	if !found {
+		return Added{}, fmt.Errorf("internal error: the new model %q does not read back", a.ID)
+	}
+	// A splice that landed inside the copied model would still be valid
+	// YAML, so the copied model is read back too.
+	edited, err := parseFile(f.path, data)
+	if err != nil {
+		return Added{}, fmt.Errorf("internal error: edited %s does not parse: %w", f.path, err)
+	}
+	after, err := findBlock([]*sourceFile{edited}, a.From)
+	if err != nil || !slices.Equal(after.body, tpl.body) {
+		return Added{}, fmt.Errorf("internal error: adding %q would have changed model %q", a.ID, a.From)
+	}
+	if a.Check != nil {
+		if err := a.Check(model); err != nil {
+			return Added{}, fmt.Errorf("%w: %v", ErrUnsupported, err)
+		}
+	}
+
+	added := Added{ID: a.ID, Source: f.path, Block: strings.Join(text, "\n")}
+	if !write {
+		return added, nil
+	}
+	if err := writeFile(f.path, data); err != nil {
+		return Added{}, err
+	}
+	if !e.Watching && e.Reload != nil {
+		go e.Reload()
+	}
+	return added, nil
+}

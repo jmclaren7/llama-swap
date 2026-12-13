@@ -33,9 +33,12 @@ type apiDownloads struct {
 	// FreeBytes is absent where the platform does not report it.
 	FreeBytes *uint64 `json:"free_bytes,omitempty"`
 	// HasToken tells the UI whether a gated repo can work at all.
-	HasToken bool           `json:"has_token"`
-	Jobs     []modeldl.Job  `json:"jobs"`
-	Files    []apiLocalFile `json:"files"`
+	HasToken bool `json:"has_token"`
+	// CanAdd reports that a listed file can be added to the config as a
+	// model, which takes -edit-config as well.
+	CanAdd bool           `json:"can_add"`
+	Jobs   []modeldl.Job  `json:"jobs"`
+	Files  []apiLocalFile `json:"files"`
 }
 
 // modelsUsing returns the models whose cmd contains path. A split GGUF is
@@ -90,7 +93,10 @@ func (s *Server) handleAPIDownloads(w http.ResponseWriter, r *http.Request) {
 		s.downloadError(w, r, err)
 		return
 	}
-	out := apiDownloads{Enabled: true, Dir: m.Dir(), HasToken: m.HasToken(), Jobs: m.Jobs(), Files: make([]apiLocalFile, 0, len(files))}
+	out := apiDownloads{
+		Enabled: true, Dir: m.Dir(), HasToken: m.HasToken(), CanAdd: s.configEditor.Load() != nil,
+		Jobs: m.Jobs(), Files: make([]apiLocalFile, 0, len(files)),
+	}
 	if free, ok := m.FreeBytes(); ok {
 		out.FreeBytes = &free
 	}
