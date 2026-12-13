@@ -1,0 +1,206 @@
+import { apiFetch } from "./uiAuth";
+
+export type JobState = "queued" | "downloading" | "verifying" | "done" | "failed" | "cancelled";
+
+export interface JobFile {
+  /** Path in the repo. */
+  path: string;
+  /** Path relative to the models directory. */
+  dest: string;
+  size: number;
+  done: number;
+}
+
+export interface DownloadJob {
+  id: string;
+  repo: string;
+  commit: string;
+  name: string;
+  state: JobState;
+  error?: string;
+  files: JobFile[];
+  bytes_done: number;
+  bytes_total: number;
+  bytes_per_sec: number;
+  created: string;
+  finished?: string;
+}
+
+export interface LocalFile {
+  /** Relative to the models directory, with forward slashes. */
+  path: string;
+  size: number;
+  modified: string;
+  partial?: boolean;
+  link?: boolean;
+  busy?: boolean;
+  used_by: string[];
+}
+
+export interface DownloadsStatus {
+  enabled: boolean;
+  reason?: string;
+  dir?: string;
+  free_bytes?: number;
+  has_token: boolean;
+  jobs: DownloadJob[];
+  files: LocalFile[];
+}
+
+export type GroupKind = "model" | "projector" | "other";
+
+/** One thing to download: a model with every part of a split GGUF, or one file. */
+export interface RepoGroup {
+  name: string;
+  kind: GroupKind;
+  quant?: string;
+  size: number;
+  files: string[];
+}
+
+export interface RepoListing {
+  repo: string;
+  commit: string;
+  gated: boolean;
+  quant?: string;
+  groups: RepoGroup[];
+}
+
+export class DownloadError extends Error {
+  constructor(
+    message: string,
+    public readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
+async function errorMessage(response: Response): Promise<string> {
+  try {
+    const body = await response.json();
+    const message = body?.error?.message ?? body?.error;
+    if (typeof message === "string" && message !== "") return message;
+  } catch {
+    // not JSON: fall through to the status line
+  }
+  return `HTTP ${response.status}`;
+}
+
+async function check(response: Response): Promise<Response> {
+  if (!response.ok) throw new DownloadError(await errorMessage(response), response.status);
+  return response;
+}
+
+export async function fetchDownloads(signal?: AbortSignal): Promise<DownloadsStatus> {
+  const response = await check(await apiFetch("/api/downloads", { signal }));
+  return (await response.json()) as DownloadsStatus;
+}
+
+export async function lookupRepo(spec: string): Promise<RepoListing> {
+  const response = await check(await apiFetch("/api/downloads/repo?repo=" + encodeURIComponent(spec)));
+  return (await response.json()) as RepoListing;
+}
+
+export async function startDownload(repo: string, commit: string, files: string[], subdir: string): Promise<DownloadJob> {
+  const response = await check(
+    await apiFetch("/api/downloads", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ repo, revision: commit, files, subdir }),
+    }),
+  );
+  return (await response.json()) as DownloadJob;
+}
+
+/** Cancels a queued or running download, or forgets a finished one. */
+export async function removeJob(id: string): Promise<void> {
+  await check(await apiFetch("/api/downloads/jobs/" + encodeURIComponent(id), { method: "DELETE" }));
+}
+
+// A file's path may hold slashes; the server route takes the rest of the
+// path, so each segment is encoded on its own.
+export async function deleteFile(path: string, force = false): Promise<void> {
+  const encoded = path.split("/").map(encodeURIComponent).join("/");
+  const target = "/api/downloads/files/" + encoded + (force ? "?force=true" : "");
+  await check(await apiFetch(target, { method: "DELETE" }));
+}
+
+/** Binary units, because that is how model sizes and memory are quoted. */
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return "unknown";
+  const units = ["B", "KiB", "MiB", "GiB", "TiB"];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit++;
+  }
+  const precision = unit === 0 || value >= 100 ? 0 : value >= 10 ? 1 : 2;
+  return `${value.toFixed(precision)} ${units[unit]}`;
+}
+
+export function isActive(job: DownloadJob): boolean {
+  return job.state === "queued" || job.state === "downloading" || job.state === "verifying";
+}
+
+/** Whole percent, never 100 until the job is done. */
+export function jobPercent(job: DownloadJob): number {
+  if (job.state === "done") return 100;
+  if (job.bytes_total <= 0) return 0;
+  return Math.min(99, Math.floor((job.bytes_done / job.bytes_total) * 100));
+}
+
+function formatRemaining(seconds: number): string {
+  if (seconds < 60) return "under a minute left";
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes} min left`;
+  const hours = Math.floor(minutes / 60);
+  return `${hours} h ${minutes % 60} min left`;
+}
+
+/** The one line under a job's progress bar. */
+export function jobSummary(job: DownloadJob): string {
+  const amount = `${formatBytes(job.bytes_done)} of ${formatBytes(job.bytes_total)}`;
+  switch (job.state) {
+    case "queued":
+      return `Waiting for the download ahead of it. ${formatBytes(job.bytes_total)}`;
+    case "verifying":
+      return `Checking what was already downloaded. ${amount}`;
+    case "downloading": {
+      if (job.bytes_per_sec <= 0) return amount;
+      const remaining = (job.bytes_total - job.bytes_done) / job.bytes_per_sec;
+      return `${amount} · ${formatBytes(job.bytes_per_sec)}/s · ${formatRemaining(remaining)}`;
+    }
+    case "done":
+      return `Downloaded and checked. ${formatBytes(job.bytes_total)}`;
+    case "cancelled":
+      return `Cancelled at ${amount}. Downloading it again continues from there.`;
+    case "failed":
+      return job.error ?? "Failed";
+  }
+}
+
+export type GroupStatus = "downloaded" | "active" | "available";
+
+function destOf(file: string, subdir: string): string {
+  const base = file.slice(file.lastIndexOf("/") + 1);
+  const folder = subdir.trim().replace(/^\/+|\/+$/g, "");
+  return folder ? `${folder}/${base}` : base;
+}
+
+/** Where a group stands in the models directory, for the folder it would go to. */
+export function groupStatus(group: RepoGroup, subdir: string, status: DownloadsStatus): GroupStatus {
+  const dests = group.files.map((f) => destOf(f, subdir));
+  const active = status.jobs.some((job) => isActive(job) && job.files.some((f) => dests.includes(f.dest)));
+  if (active) return "active";
+  const present = new Set(status.files.filter((f) => !f.partial).map((f) => f.path));
+  return dests.every((d) => present.has(d)) ? "downloaded" : "available";
+}
+
+/** Joins the models directory and a listed path with the directory's own separator. */
+export function absolutePath(dir: string, path: string): string {
+  const windows = dir.includes("\\") && !dir.includes("/");
+  const separator = windows ? "\\" : "/";
+  const base = dir.endsWith(separator) ? dir.slice(0, -1) : dir;
+  return base + separator + (windows ? path.replaceAll("/", "\\") : path);
+}

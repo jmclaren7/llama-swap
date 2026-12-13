@@ -49,6 +49,7 @@
     "/performance": wrap({ asyncComponent: () => import("./routes/Performance.svelte"), loadingComponent: RouteLoading }),
     "/hardware": wrap({ asyncComponent: () => import("./routes/Hardware.svelte"), loadingComponent: RouteLoading }),
     "/network": wrap({ asyncComponent: () => import("./routes/Network.svelte"), loadingComponent: RouteLoading }),
+    "/downloads": wrap({ asyncComponent: () => import("./routes/Downloads.svelte"), loadingComponent: RouteLoading }),
     "/tailcat": wrap({ asyncComponent: () => import("./routes/Tailcat.svelte"), loadingComponent: RouteLoading }),
     "*": wrap({ asyncComponent: () => import("./routes/Activity.svelte"), loadingComponent: RouteLoading }),
   };
@@ -64,6 +65,7 @@
     "/performance": "Performance",
     "/hardware": "Hardware",
     "/network": "Network",
+    "/downloads": "Downloads",
     "/tailcat": "Tailcat",
   };
 

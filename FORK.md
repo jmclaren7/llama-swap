@@ -2,8 +2,9 @@
 
 This is a personal fork of llama-swap that tracks upstream closely and adds a
 small set of dashboard features for running a single home-lab instance: editing
-model aliases from the web UI, and a Network page showing which URLs (LAN and
-Tailscale) clients can use to reach the server. Everything else follows
+model aliases from the web UI, a Network page showing which URLs (LAN and
+Tailscale) clients can use to reach the server, and a Downloads page that
+fetches model files from Hugging Face. Everything else follows
 upstream; the fork is rebased onto upstream's `main` regularly, and each fork
 change is kept as one commit on top of it.
 
@@ -46,6 +47,24 @@ Files: `internal/netinfo/`, `internal/server/network.go`,
 `internal/server/route_table_test.go`, `llama-swap.go`, `ui/src/App.svelte`,
 `ui/src/components/AppSidebar.svelte`, `ui/src/lib/networkApi.ts`,
 `ui/src/lib/networkApi.test.ts`, `ui/src/routes/Network.svelte`.
+
+### Download model files from Hugging Face
+
+Opt-in `-models-dir <directory>` flag that lets `/api/downloads` and a
+Downloads page list a Hugging Face repo's GGUF files, download them into that
+directory (queue, progress, resume, checksum check against the listed commit),
+list the files there with the models that use each one, and delete them.
+Without the flag the feature is off. A download does not add a model to the
+configuration.
+
+Rationale: fetch a model without a shell on the host.
+
+Files: `internal/modeldl/`, `internal/server/downloads.go`,
+`internal/server/downloads_test.go`, `internal/server/server.go`,
+`internal/server/route_table_test.go`, `llama-swap.go`, `ui/src/App.svelte`,
+`ui/src/components/AppSidebar.svelte`, `ui/src/lib/downloadsApi.ts`,
+`ui/src/lib/downloadsApi.test.ts`, `ui/src/routes/Downloads.svelte`,
+`docs/kb/guides/operations/downloading-models.md`.
 
 ### Fork documentation
 
