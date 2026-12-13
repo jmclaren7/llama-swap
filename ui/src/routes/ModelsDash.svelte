@@ -25,7 +25,8 @@
     modelsDashTab,
     type ModelsDashTab,
   } from "../stores/modelDisplay";
-  import { listCapabilityBadges, capabilityBadgeClass } from "../lib/capabilities";
+  import { listCapabilityBadges } from "../lib/capabilities";
+  import ModelBadges from "../components/model/ModelBadges.svelte";
   import { groupModelsByClass, modelClassLabels, sectionStatusDotColor } from "../lib/modelClasses";
   import type { Model, PeerStatus, Profile } from "../lib/types";
   import ModelLoadButton from "../components/ModelLoadButton.svelte";
@@ -231,14 +232,7 @@
       {/if}
     </a>
     {#if $showCapabilityTags}
-      {@const badges = listCapabilityBadges(model)}
-      {#if badges.length > 0}
-        <div class="hidden min-w-0 flex-wrap items-center gap-1 sm:flex">
-          {#each badges as badge (badge.key)}
-            <Tag class={`px-1.5 text-[0.625rem] ${capabilityBadgeClass[badge.key] ?? ""}`}>{badge.label}</Tag>
-          {/each}
-        </div>
-      {/if}
+      <ModelBadges badges={listCapabilityBadges(model)} class="hidden max-w-[50%] justify-end sm:flex" />
     {/if}
     <span class="text-muted-foreground text-xs uppercase tracking-wide">
       {model.state}{#if percent !== undefined}&nbsp;<span class="tabular-nums">{percent}%</span>{/if}
