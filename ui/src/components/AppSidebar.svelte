@@ -8,7 +8,7 @@
   import { currentRoute } from "../stores/route";
   import { playgroundActivity, docsAgentStreaming } from "../stores/playgroundActivity";
   import { performanceEnabled, models, tailcatStatus, helpAgentEnabled } from "../stores/api";
-  import { showUnlistedModels, groupByClass } from "../stores/modelDisplay";
+  import { showUnlistedModels, groupByClass, showSidebarAliases } from "../stores/modelDisplay";
   import { modelsMenuOpen, peersMenuOpen, modelsGroupsCollapsed } from "../stores/sidebar";
   import { groupModelsByClass, modelClassLabels, sectionStatusDotColor } from "../lib/modelClasses";
   import type { Model } from "../lib/types";
@@ -104,6 +104,11 @@
     return "grey";
   }
 
+  function modelTitle(model: Model): string {
+    if (!model.aliases?.length) return model.id;
+    return `${model.id} (also: ${model.aliases.join(", ")})`;
+  }
+
   const dotClass: Record<DotColor, string> = {
     grey: "bg-muted-foreground/40",
     yellow: "bg-warning",
@@ -112,18 +117,28 @@
 </script>
 
 {#snippet modelMenuItem(model: Model)}
+  {@const aliases = !model.peerID && $showSidebarAliases ? (model.aliases ?? []) : []}
   <Sidebar.MenuSubItem>
+    <!-- A model with aliases gets a second line for them, so the ID keeps the row's width. -->
     <Sidebar.MenuSubButton
       isActive={$currentRoute === `/models/${encodeURIComponent(model.id)}`}
+      class={aliases.length > 0 ? "h-auto min-h-7 py-1" : ""}
     >
       {#snippet child({ props })}
-        <a href="/models/{encodeURIComponent(model.id)}" use:link {...props} title={model.id}>
+        <a href="/models/{encodeURIComponent(model.id)}" use:link {...props} title={modelTitle(model)}>
           <!-- Peer models have no load state to show, and are listed under their peer. -->
           {#if model.peerID}
             <MiddleTruncate text={peerLocalModelID(model)} class="flex-1" />
           {:else}
             <span class={`size-2 shrink-0 rounded-full ${dotClass[statusDotColor(model)]}`}></span>
-            <MiddleTruncate text={model.id} class="flex-1" />
+            {#if aliases.length > 0}
+              <span class="flex min-w-0 flex-1 flex-col">
+                <MiddleTruncate text={model.id} />
+                <span class="text-sidebar-foreground/60 truncate text-xs leading-tight">{aliases.join(", ")}</span>
+              </span>
+            {:else}
+              <MiddleTruncate text={model.id} class="flex-1" />
+            {/if}
           {/if}
         </a>
       {/snippet}
