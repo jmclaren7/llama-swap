@@ -403,6 +403,15 @@ func TestCapcompat_LocalKey(t *testing.T) {
 		assert.NotEqual(t, key, LocalKey("model-a", changed))
 	})
 
+	t.Run("survives a new port from the PORT macro", func(t *testing.T) {
+		a := config.ModelConfig{Cmd: "llama-server --port 9001 -m a.gguf --ctx-size 90010", Proxy: "http://localhost:9001"}
+		b := config.ModelConfig{Cmd: "llama-server --port 9007 -m a.gguf --ctx-size 90010", Proxy: "http://localhost:9007"}
+		assert.Equal(t, LocalKey("model-a", a), LocalKey("model-a", b))
+
+		b.Cmd = "llama-server --port 9007 -m a.gguf --ctx-size 90070"
+		assert.NotEqual(t, LocalKey("model-a", a), LocalKey("model-a", b), "only the port itself is left out")
+	})
+
 	t.Run("changes with useModelName", func(t *testing.T) {
 		changed := base
 		changed.UseModelName = "upstream-name"
