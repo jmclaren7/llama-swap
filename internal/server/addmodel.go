@@ -31,6 +31,12 @@ type apiAddModel struct {
 	Name        *string        `json:"name"`
 	Description *string        `json:"description"`
 	Capacities  map[string]int `json:"capacities"`
+	// TTL replaces the copied model's ttl when set.
+	TTL *int `json:"ttl"`
+	// Options sets llama-server options from the catalog GET
+	// /api/config/options returns, by option key. An empty value takes the
+	// argument out of the copied cmd.
+	Options map[string]string `json:"options"`
 }
 
 type apiDraftCapacity struct {
@@ -282,6 +288,8 @@ func (s *Server) draftModel(m *modeldl.Manager, editor *configedit.Editor, req a
 		ModelArg:     arg,
 		Capacities:   capacities,
 		CapacityNote: note,
+		TTL:          req.TTL,
+		Options:      req.Options,
 		Check: func(model config.ModelConfig) error {
 			got, _ := configedit.ModelArg(model.Cmd)
 			if filepath.Clean(got) != abs {
@@ -300,6 +308,25 @@ func (s *Server) draftModel(m *modeldl.Manager, editor *configedit.Editor, req a
 	}
 	draft.Source, draft.Block = added.Source, added.Block
 	return draft, nil
+}
+
+// modelEditError answers a request to change the models in the config that
+// failed.
+func (s *Server) modelEditError(w http.ResponseWriter, r *http.Request, what string, err error) {
+	status := http.StatusInternalServerError
+	switch {
+	case errors.Is(err, modeldl.ErrInvalid), errors.Is(err, configedit.ErrInvalidModel):
+		status = http.StatusBadRequest
+	case errors.Is(err, modeldl.ErrNotFound), errors.Is(err, configedit.ErrModelNotFound):
+		status = http.StatusNotFound
+	case errors.Is(err, modeldl.ErrConflict), errors.Is(err, configedit.ErrModelExists):
+		status = http.StatusConflict
+	case errors.Is(err, configedit.ErrUnsupported):
+		status = http.StatusUnprocessableEntity
+	default:
+		s.logs.ProxyLogs.Warnf("failed to %s: %v", what, err)
+	}
+	swaputil.SendResponse(w, r, status, err.Error())
 }
 
 func (s *Server) addModel(w http.ResponseWriter, r *http.Request, write bool) {
@@ -322,20 +349,7 @@ func (s *Server) addModel(w http.ResponseWriter, r *http.Request, write bool) {
 
 	draft, err := s.draftModel(m, editor, req, write)
 	if err != nil {
-		status := http.StatusInternalServerError
-		switch {
-		case errors.Is(err, modeldl.ErrInvalid), errors.Is(err, configedit.ErrInvalidModel):
-			status = http.StatusBadRequest
-		case errors.Is(err, modeldl.ErrNotFound), errors.Is(err, configedit.ErrModelNotFound):
-			status = http.StatusNotFound
-		case errors.Is(err, modeldl.ErrConflict), errors.Is(err, configedit.ErrModelExists):
-			status = http.StatusConflict
-		case errors.Is(err, configedit.ErrUnsupported):
-			status = http.StatusUnprocessableEntity
-		default:
-			s.logs.ProxyLogs.Warnf("failed to add a model: %v", err)
-		}
-		swaputil.SendResponse(w, r, status, err.Error())
+		s.modelEditError(w, r, "add a model", err)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")

@@ -3,10 +3,10 @@
 This is a personal fork of llama-swap that tracks upstream closely and adds a
 small set of dashboard features for running a single home-lab instance: editing
 model aliases from the web UI, a Network page showing which URLs (LAN and
-Tailscale) clients can use to reach the server, and a Downloads page that
-fetches model files from Hugging Face and adds them to the config. Everything
-else follows
-upstream; the fork is rebased onto upstream's `main` regularly, and each fork
+Tailscale) clients can use to reach the server, a Downloads page that
+fetches model files from Hugging Face and adds them to the config, a Settings
+tab that changes a model's options, and badges that say what a model is
+before it is loaded. Everything else follows upstream; the fork is rebased onto upstream's `main` regularly, and each fork
 change is kept as one commit on top of it.
 
 - Upstream: https://github.com/mostlygeek/llama-swap
@@ -122,6 +122,33 @@ Rationale: the fork adds and removes models from the UI, which made the loss
 routine. This one is a candidate to send upstream.
 
 Files: `internal/capcompat/service.go`, `internal/capcompat/service_test.go`.
+
+### Change a model's settings, add variants and remove a model
+
+With `-edit-config`, `GET`/`PUT`/`DELETE /api/config/models/{model...}` read,
+rewrite and remove a model's block, and a Settings tab on the model page
+drives them. `PUT` changes the name, description, `ttl`, `capacities` values
+and llama-server options from a fixed catalog (`GET /api/config/options`,
+`internal/modelinfo/options.go`); `?dry_run=true` previews. `POST
+/api/config/models` takes the same `options` and `ttl`, and a file that is
+already used can be added again, so one file can have several
+configurations. Options are validated against the catalog and no free-form
+cmd is accepted; path, URL, host and key arguments are not in the catalog.
+
+Rationale: tune models and try features such as `--lazy-mode` from the UI.
+
+Files: `internal/configedit/cmdedit.go`, `internal/configedit/editmodel.go`,
+`internal/configedit/editmodel_test.go`, `internal/configedit/addmodel.go`,
+`internal/modelinfo/options.go`, `internal/server/editmodel.go`,
+`internal/server/editmodel_test.go`, `internal/server/addmodel.go`,
+`internal/server/server.go`, `internal/server/route_table_test.go`,
+`ui/src/lib/configApi.ts`, `ui/src/lib/configApi.test.ts`,
+`ui/src/lib/downloadsApi.ts`, `ui/src/components/model/ModelOptionsForm.svelte`,
+`ui/src/components/model/ModelSettingsTab.svelte`,
+`ui/src/components/downloads/AddModelPanel.svelte`,
+`ui/src/routes/ModelDetail.svelte`, `ui/src/routes/Downloads.svelte`,
+`docs/kb/guides/configuration/editing-models.md`,
+`docs/kb/guides/operations/downloading-models.md`.
 
 ### Fork documentation
 

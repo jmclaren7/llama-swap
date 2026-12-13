@@ -150,11 +150,12 @@ describe("adding a file as a model", () => {
     return { path, size: 1, modified: "2026-01-01T00:00:00Z", used_by: [], ...over };
   }
 
-  it("offers finished, unused model files by their first part", () => {
+  it("offers finished model files by their first part, used or not", () => {
     expect(canAddFile(file("model-Q8_0.gguf"))).toBe(true);
     expect(canAddFile(file("sub/Model-00001-of-00002.GGUF"))).toBe(true);
     expect(canAddFile(file("model-00002-of-00002.gguf"))).toBe(false);
-    expect(canAddFile(file("model.gguf", { used_by: ["a"] }))).toBe(false);
+    expect(canAddFile(file("model.gguf", { used_by: ["a"] }))).toBe(true);
+    expect(canAddFile(file("vision.gguf", { info: { kind: "projector" } }))).toBe(false);
     expect(canAddFile(file("model.gguf.part", { partial: true }))).toBe(false);
     expect(canAddFile(file("model.gguf", { busy: true }))).toBe(false);
     expect(canAddFile(file("mmproj-F16.gguf"))).toBe(false);

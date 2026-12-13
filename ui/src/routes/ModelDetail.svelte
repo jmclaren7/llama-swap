@@ -11,6 +11,7 @@
   import ActivityView from "../components/ActivityView.svelte";
   import ModelLogsTab from "../components/model/ModelLogsTab.svelte";
   import ModelDetailsTab from "../components/model/ModelDetailsTab.svelte";
+  import ModelSettingsTab from "../components/model/ModelSettingsTab.svelte";
   import ModelBadges from "../components/model/ModelBadges.svelte";
   import { listCapabilityBadges } from "../lib/capabilities";
   import { modelServerPath } from "../lib/modelUtils";
@@ -136,6 +137,9 @@
         <TabsTrigger value="activity">Activity</TabsTrigger>
         <TabsTrigger value="logs">Logs</TabsTrigger>
         <TabsTrigger value="details">Details</TabsTrigger>
+        {#if !model.peerID}
+          <TabsTrigger value="settings">Settings</TabsTrigger>
+        {/if}
       </TabsList>
 
       <!-- Activity -->
@@ -153,6 +157,11 @@
       <!-- Details -->
       <TabsContent value="details">
         <ModelDetailsTab model={model} />
+      </TabsContent>
+
+      <!-- Settings -->
+      <TabsContent value="settings">
+        <ModelSettingsTab {model} />
       </TabsContent>
     </Tabs>
   {/if}
