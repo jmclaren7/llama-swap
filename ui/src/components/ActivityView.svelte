@@ -144,8 +144,8 @@
   <div class="border-border flex flex-wrap items-center justify-between gap-x-4 gap-y-3 border-b pb-3">
     <Tabs.List aria-label="Activity views">
       <Tabs.Trigger value="graphs"><ChartNoAxesCombined class="size-4" /> Graphs</Tabs.Trigger>
+      <Tabs.Trigger value="table"><Table2 class="size-4" /> Requests</Tabs.Trigger>
       <Tabs.Trigger value="diagnostics">Diagnostics</Tabs.Trigger>
-      <Tabs.Trigger value="table"><Table2 class="size-4" /> Table</Tabs.Trigger>
     </Tabs.List>
 
     <div class="flex flex-wrap items-center gap-2">
