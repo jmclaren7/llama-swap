@@ -12,15 +12,22 @@
     type AddModelRequest,
     type ModelDraft,
   } from "../../lib/downloadsApi";
+  import { listModelOptions, optionChanges, optionProblem, type ModelOption } from "../../lib/configApi";
+  import { models } from "../../stores/api";
+  import ModelOptionsForm from "../model/ModelOptionsForm.svelte";
 
   interface Props {
     /** Path of the file, relative to the models directory. */
     file: string;
+    /** The model to copy, when the caller knows it. The server suggests one otherwise. */
+    initialFrom?: string;
+    /** Feature keys of the file, which decide the options shown first. */
+    features?: string[];
     onclose: () => void;
     onadded: (model: ModelDraft) => void;
   }
 
-  let { file, onclose, onadded }: Props = $props();
+  let { file, initialFrom, features = [], onclose, onadded }: Props = $props();
 
   let draft = $state<ModelDraft | null>(null);
   let error = $state("");
@@ -32,6 +39,15 @@
   let name = $state("");
   let description = $state("");
   let capacities = $state<Record<string, string>>({});
+  let ttl = $state("");
+  let optionValues = $state<Record<string, string>>({});
+  let catalog = $state<ModelOption[]>([]);
+
+  // What the copied model's cmd sets and its ttl: the starting point for the
+  // options, and what a value has to differ from to be sent.
+  let template = $derived($models.find((m) => m.id === from));
+  let baseOptions = $derived(template?.info?.options ?? {});
+  let baseTTL = $derived(template?.ttl ?? 0);
 
   // Every keystroke asks the server for the draft again, so an answer is
   // only used while it is still the latest one asked for.
@@ -45,7 +61,11 @@
   let capacityProblem = $derived(
     Object.entries(capacities).some(([, text]) => capacityValue(text) === undefined) ? "A capacity must be a whole number." : "",
   );
-  let problem = $derived(error || capacityProblem || draft?.problem || "");
+  let ttlProblem = $derived(/^\d*$/.test(ttl.trim()) ? "" : "Unload after must be a whole number of seconds.");
+  let optionsProblem = $derived(
+    catalog.map((option) => optionProblem(option, optionValues[option.key] ?? "")).find((p) => p !== "") ?? "",
+  );
+  let problem = $derived(error || capacityProblem || ttlProblem || optionsProblem || draft?.problem || "");
   let canSave = $derived(draft?.block !== undefined && draft.block !== "" && problem === "" && !pending && !saving);
 
   function request(): AddModelRequest {
@@ -54,7 +74,19 @@
       const value = capacityValue(text);
       if (value !== undefined) values[pool] = value;
     }
-    return { file, from, id: id.trim(), name: name.trim(), description: description.trim(), capacities: values };
+    const wanted: AddModelRequest = { file, from, id: id.trim(), name: name.trim(), description: description.trim(), capacities: values };
+    if (/^\d+$/.test(ttl.trim()) && Number(ttl.trim()) !== baseTTL) wanted.ttl = Number(ttl.trim());
+    const options = optionChanges(baseOptions, optionValues);
+    if (Object.keys(options).length > 0) wanted.options = options;
+    return wanted;
+  }
+
+  // The options and ttl start from the copied model's, so they follow it
+  // when another model is chosen.
+  function adoptTemplate(id: string) {
+    const model = $models.find((m) => m.id === id);
+    optionValues = { ...(model?.info?.options ?? {}) };
+    ttl = String(model?.ttl ?? 0);
   }
 
   // adopt says which fields the server's suggestions replace: all of them
@@ -74,6 +106,7 @@
       }
       if (adopt !== "none") {
         from = got.from;
+        adoptTemplate(got.from);
         description = got.description;
         capacities = Object.fromEntries(got.capacities.map((c) => [c.pool, String(c.value)]));
       }
@@ -110,7 +143,14 @@
     }
   }
 
-  onMount(() => void load({ file }, "all"));
+  onMount(() => {
+    void load({ file, from: initialFrom }, "all");
+    listModelOptions().then(
+      (options) => (catalog = options),
+      // Without the catalog the panel still adds a plain copy.
+      () => (catalog = []),
+    );
+  });
   onDestroy(() => {
     sequence++;
     clearTimeout(timer);
@@ -196,6 +236,14 @@
         </div>
       {/each}
 
+      <div class="flex flex-col gap-1 sm:col-span-2">
+        <Label for="add-model-ttl" class="text-xs">Unload after</Label>
+        <div class="flex items-center gap-2">
+          <Input id="add-model-ttl" type="text" inputmode="numeric" class="h-8 w-40 font-mono text-sm" bind:value={ttl} oninput={edited} />
+          <span class="text-xs text-muted-foreground">seconds idle; 0 keeps it loaded</span>
+        </div>
+      </div>
+
       <!-- Enter in a field saves, like the button below. -->
       <button type="submit" class="hidden" tabindex="-1" aria-hidden="true"></button>
     </form>
@@ -203,15 +251,29 @@
     {#if draft.from}
       <p class="mt-3 text-xs text-muted-foreground">
         The command and every other setting are copied from <code class="font-mono">{draft.from}</code>, with the model file
-        swapped. To change more, edit the config file afterwards.
+        swapped and the options below applied. Adding the same file again with other options gives it a second
+        configuration.
       </p>
+    {/if}
+
+    {#if catalog.length > 0 && draft.from}
+      <div class="mt-3">
+        <ModelOptionsForm
+          options={catalog}
+          bind:values={optionValues}
+          base={baseOptions}
+          {features}
+          idPrefix="add-model"
+          onchange={edited}
+        />
+      </div>
     {/if}
 
     {#if problem}
       <p class="mt-3 text-sm text-destructive">{problem}</p>
     {/if}
 
-    {#if draft.block && !error && !capacityProblem}
+    {#if draft.block && !error && !capacityProblem && !ttlProblem && !optionsProblem}
       <p class="mt-3 text-xs text-muted-foreground">
         This is added to <code class="font-mono">{draft.source}</code>:
       </p>

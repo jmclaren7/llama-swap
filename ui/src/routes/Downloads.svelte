@@ -54,7 +54,7 @@
   let others = $derived(listing?.groups.filter((g) => g.kind === "other") ?? []);
   // Newest first: the job the user just started is the one they look for.
   let jobs = $derived([...(status?.jobs ?? [])].reverse());
-  let addable = $derived(status?.files.some(canAddFile) ?? false);
+  let addable = $derived(status?.files.some((f) => canAddFile(f) && f.used_by.length === 0) ?? false);
 
   let timer: ReturnType<typeof setTimeout> | undefined;
   let stopped = false;
@@ -434,15 +434,17 @@
               {:else}
                 {#if status.can_add && canAddFile(file) && adding !== file.path}
                   <Button
-                    variant="secondary"
+                    variant={file.used_by.length > 0 ? "ghost" : "secondary"}
                     size="sm"
-                    title="Add a model that loads this file"
+                    title={file.used_by.length > 0
+                      ? "Add another model that loads this file, with its own options"
+                      : "Add a model that loads this file"}
                     onclick={() => {
                       adding = file.path;
                       added = null;
                     }}
                   >
-                    <Plus /> Add to config
+                    <Plus /> {file.used_by.length > 0 ? "Add another config" : "Add to config"}
                   </Button>
                 {/if}
                 <Button variant="ghost" size="sm" onclick={() => copy(full)} title="Copy {full}">
@@ -467,7 +469,13 @@
                 </Button>
               {/if}
               {#if adding === file.path}
-                <AddModelPanel file={file.path} onclose={() => (adding = "")} onadded={modelAdded} />
+                <AddModelPanel
+                  file={file.path}
+                  initialFrom={file.used_by[0]}
+                  features={(file.info?.features ?? []).map((f) => f.key)}
+                  onclose={() => (adding = "")}
+                  onadded={modelAdded}
+                />
               {/if}
             </li>
           {/each}

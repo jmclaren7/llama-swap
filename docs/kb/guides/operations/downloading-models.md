@@ -43,7 +43,8 @@ inside the models directory.
 
 A download alone changes nothing in the config: the file is served once a
 model names it in its `cmd`. With `-edit-config` as well, the Downloads page
-shows **Add to config** next to each finished GGUF file that no model uses.
+shows **Add to config** next to each finished GGUF file that no model uses,
+and **Add another config** next to one that a model already uses.
 
 ```bash
 llama-swap -config config.yaml -watch-config -edit-config -models-dir /srv/models
@@ -85,6 +86,11 @@ adding `Qwen3-0.6B-Q8_0.gguf` writes this directly below it, in the same file:
 - **Swapped:** the value of the cmd's `-m` or `--model` argument.
 - **Not copied:** `aliases`, `name` and `description`. The page lets you set
   the ID, name and description; the rest of the config is left as it is.
+- **Options:** the panel lists llama-server options from a fixed catalog, such
+  as the context size, `--lazy-mode` and speculative decoding. One you change
+  is set in the copied `cmd`. Adding the same file twice with different
+  options gives it two configurations, for example an n-gram table on disk
+  and in RAM. See `guides/configuration/editing-models`.
 - **`capacities`:** the copied numbers belong to another file. With one pool,
   the page suggests the copied value moved by the difference in file size (in
   MiB, rounded up to the next 100), and you can type another. The line is
@@ -94,7 +100,8 @@ adding `Qwen3-0.6B-Q8_0.gguf` writes this directly below it, in the same file:
 The page shows the exact text before you save, and the whole config is loaded
 with it before anything is written. A model added this way can only run a
 command the config already runs, with a different file from the models
-directory. Anything else is an edit to the config file.
+directory, and with options from that catalog. Anything else is an edit to
+the config file.
 
 Over the API, `POST /api/config/models/draft` returns the same draft without
 writing, and `POST /api/config/models` writes it:
@@ -105,7 +112,9 @@ $ curl -X POST http://localhost:8080/api/config/models \
 ```
 
 Only `file` is required. `from`, `id`, `name`, `description` and `capacities`
-(`{"pool": 1234}`) take the suggested values when left out.
+(`{"pool": 1234}`) take the suggested values when left out. `ttl` and
+`options` (`{"lazy-mode": "on"}`, keys from `GET /api/config/options`) replace
+what the copied model has.
 
 ## How a download behaves
 
