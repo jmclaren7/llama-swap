@@ -25,6 +25,7 @@ import (
 	"github.com/mostlygeek/llama-swap/internal/logmon"
 	"github.com/mostlygeek/llama-swap/internal/mcptools"
 	"github.com/mostlygeek/llama-swap/internal/mcptools/sourcecode"
+	"github.com/mostlygeek/llama-swap/internal/modeldl"
 	"github.com/mostlygeek/llama-swap/internal/netinfo"
 	"github.com/mostlygeek/llama-swap/internal/perf"
 	"github.com/mostlygeek/llama-swap/internal/router"
@@ -102,6 +103,7 @@ type Server struct {
 	tailcatAddress atomic.Pointer[string]
 	configEditor   atomic.Pointer[configedit.Editor]
 	netInfo        atomic.Pointer[netinfo.Reporter]
+	downloads      atomic.Pointer[modeldl.Manager]
 }
 
 func (s *Server) SetTailcatAddress(address string) {
@@ -570,6 +572,11 @@ func (s *Server) routes() {
 	rt.handleFunc("POST /api/models/resume", grant.Operator, s.handleAPIResume)
 	rt.handleFunc("GET /api/aliases/{model...}", grant.Operator, s.handleAPIGetAliases)
 	rt.handleFunc("PUT /api/aliases/{model...}", grant.Operator, s.handleAPISetAliases)
+	rt.handleFunc("GET /api/downloads", grant.Operator, s.handleAPIDownloads)
+	rt.handleFunc("POST /api/downloads", grant.Operator, s.handleAPIStartDownload)
+	rt.handleFunc("GET /api/downloads/repo", grant.Operator, s.handleAPIDownloadsRepo)
+	rt.handleFunc("DELETE /api/downloads/jobs/{id}", grant.Operator, s.handleAPIRemoveDownload)
+	rt.handleFunc("DELETE /api/downloads/files/{path...}", grant.Operator, s.handleAPIDeleteModelFile)
 	rt.handleFunc("GET /api/profiles", grant.Operator, s.handleAPIProfiles)
 	rt.handleFunc("PUT /api/profiles/active", grant.Operator, s.handleAPIActiveProfile)
 	rt.handleFunc("POST /api/inflight/{id}/cancel", grant.Operator, s.handleAPICancelInflight)
