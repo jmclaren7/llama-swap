@@ -217,3 +217,11 @@ describe("class metadata", () => {
     }
   });
 });
+
+describe("classifying a model that was never loaded", () => {
+  it("uses the capabilities its cmd turns on", () => {
+    expect(classifyModel({ info: { capabilities: ["embeddings"] } })).toBe("embed");
+    expect(classifyModel({ info: { capabilities: ["reranker"] } })).toBe("rerank");
+    expect(classifyModel({ info: { capabilities: ["vision"] } })).toBe("chat");
+  });
+});

@@ -15,6 +15,7 @@ import (
 	"github.com/mostlygeek/llama-swap/internal/config"
 	"github.com/mostlygeek/llama-swap/internal/event"
 	"github.com/mostlygeek/llama-swap/internal/logmon"
+	"github.com/mostlygeek/llama-swap/internal/modelinfo"
 	"github.com/mostlygeek/llama-swap/internal/process"
 	"github.com/mostlygeek/llama-swap/internal/router"
 	"github.com/mostlygeek/llama-swap/internal/store"
@@ -50,6 +51,14 @@ type apiModel struct {
 	// the UI's Model.modalities so the SSE feed and the OpenAI listing agree.
 	// Nil for peers and models without declared or discovered modalities.
 	Modalities *apiModalities `json:"modalities,omitempty"`
+	// Info is what the model's file and cmd say about it, which is known
+	// without loading it. Nil for peers and for a cmd that is not
+	// llama-server on a GGUF file.
+	Info *modelinfo.Model `json:"info,omitempty"`
+	// TTL and Capacities are the model's settings, for the UI to show and
+	// edit.
+	TTL        int              `json:"ttl,omitempty"`
+	Capacities map[string]int64 `json:"capacities,omitempty"`
 }
 
 type apiModalities struct {
@@ -180,6 +189,9 @@ func (s *Server) modelStatus() []apiModel {
 			UptimeMs:        uptimeMs,
 			LoadingProgress: loading.Progress,
 			LoadingMessage:  loading.Message,
+			Info:            modelinfo.Describe(mc.Cmd, s.modelFiles),
+			TTL:             mc.UnloadAfter,
+			Capacities:      mc.Capacities,
 		})
 	}
 

@@ -336,6 +336,12 @@ func Stem(name string) string {
 	return strings.TrimSuffix(path.Base(splitPattern.ReplaceAllString(filepath.ToSlash(name), ".gguf")), ".gguf")
 }
 
+// Quant returns the quantization label a model file's name ends in, such as
+// Q4_K_M or UD-Q6_K_XL, or "" when it has none.
+func Quant(name string) string {
+	return quantPattern.FindString(Stem(name))
+}
+
 // FirstPart returns the first part of the split GGUF that name is a part of,
 // or name itself when it is not one.
 func FirstPart(name string) string {

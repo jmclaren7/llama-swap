@@ -26,6 +26,7 @@ import (
 	"github.com/mostlygeek/llama-swap/internal/mcptools"
 	"github.com/mostlygeek/llama-swap/internal/mcptools/sourcecode"
 	"github.com/mostlygeek/llama-swap/internal/modeldl"
+	"github.com/mostlygeek/llama-swap/internal/modelinfo"
 	"github.com/mostlygeek/llama-swap/internal/netinfo"
 	"github.com/mostlygeek/llama-swap/internal/perf"
 	"github.com/mostlygeek/llama-swap/internal/router"
@@ -102,6 +103,8 @@ type Server struct {
 	configEditor   atomic.Pointer[configedit.Editor]
 	netInfo        atomic.Pointer[netinfo.Reporter]
 	downloads      atomic.Pointer[modeldl.Manager]
+	// modelFiles remembers what model files say about themselves.
+	modelFiles *modelinfo.Files
 }
 
 func (s *Server) SetTailcatAddress(address string) {
@@ -338,6 +341,7 @@ func New(cfg config.Config, logs *logmon.Group, perfCtl *perf.Controller, st sto
 		s.perf = perfCtl
 	}
 	s.capcompat = capcompat.New(st.Cache(), logs.ProxyLogs)
+	s.modelFiles = modelinfo.NewFiles()
 	peer.StartCatalog(st.Cache(), func(peerID string) {
 		event.Emit(swaputil.PeerCatalogChangedEvent{PeerID: peerID})
 	})

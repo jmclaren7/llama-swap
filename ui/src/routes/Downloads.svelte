@@ -6,6 +6,8 @@
   import { Input } from "$lib/components/ui/input/index.js";
   import Tag from "../components/Tag.svelte";
   import AddModelPanel from "../components/downloads/AddModelPanel.svelte";
+  import ModelBadges from "../components/model/ModelBadges.svelte";
+  import { fileBadges } from "../lib/capabilities";
   import { copyText } from "../lib/clipboard";
   import { formatRelativeTime } from "../lib/format";
   import {
@@ -406,6 +408,7 @@
             <li class="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
               <div class="min-w-0 flex-1">
                 <code class="font-mono text-sm break-all">{file.path}</code>
+                <ModelBadges badges={fileBadges(file.info)} class="mt-1" />
                 <div class="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
                   {#if file.partial}
                     <Tag>{file.busy ? "downloading" : "unfinished download"}</Tag>
