@@ -63,6 +63,8 @@ func TestServer_RouteAccess(t *testing.T) {
 		"GET /api/downloads/repo":               operator,
 		"DELETE /api/downloads/jobs/{id}":       operator,
 		"DELETE /api/downloads/files/{path...}": operator,
+		"POST /api/config/models":               operator,
+		"POST /api/config/models/draft":         operator,
 		"GET /api/profiles":                     operator,
 		"PUT /api/profiles/active":              operator,
 		"POST /api/inflight/{id}/cancel":        operator,

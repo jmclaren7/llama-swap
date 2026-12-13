@@ -577,6 +577,8 @@ func (s *Server) routes() {
 	rt.handleFunc("GET /api/downloads/repo", grant.Operator, s.handleAPIDownloadsRepo)
 	rt.handleFunc("DELETE /api/downloads/jobs/{id}", grant.Operator, s.handleAPIRemoveDownload)
 	rt.handleFunc("DELETE /api/downloads/files/{path...}", grant.Operator, s.handleAPIDeleteModelFile)
+	rt.handleFunc("POST /api/config/models", grant.Operator, s.handleAPIAddModel)
+	rt.handleFunc("POST /api/config/models/draft", grant.Operator, s.handleAPIDraftModel)
 	rt.handleFunc("GET /api/profiles", grant.Operator, s.handleAPIProfiles)
 	rt.handleFunc("PUT /api/profiles/active", grant.Operator, s.handleAPIActiveProfile)
 	rt.handleFunc("POST /api/inflight/{id}/cancel", grant.Operator, s.handleAPICancelInflight)
