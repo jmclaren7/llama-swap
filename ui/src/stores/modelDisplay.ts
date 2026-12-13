@@ -29,6 +29,13 @@ export const showCapabilityTags = persistentStore<boolean>(
   true,
 );
 
+// Show each model's aliases beside its ID in the sidebar. On by default; turn
+// off in Settings when the sidebar is narrow and the IDs matter more.
+export const showSidebarAliases = persistentStore<boolean>(
+  "sidebar-show-aliases",
+  true,
+);
+
 export type ModelsDashTab = "local" | "peers" | "selectors" | "profiles";
 
 // Tab last shown on the Models list. Persisted so returning to the page (or

@@ -150,6 +150,14 @@ Files: `internal/configedit/cmdedit.go`, `internal/configedit/editmodel.go`,
 `docs/kb/guides/configuration/editing-models.md`,
 `docs/kb/guides/operations/downloading-models.md`.
 
+### Small UI changes
+
+- The Activity views' "Table" tab is named "Requests" and comes second,
+  after Graphs (`ui/src/components/ActivityView.svelte`).
+- The sidebar shows a model's aliases under its ID, with a switch on the
+  Settings page (`ui/src/components/AppSidebar.svelte`,
+  `ui/src/stores/modelDisplay.ts`, `ui/src/routes/Settings.svelte`).
+
 ### Fork documentation
 
 This file and the fork notice at the top of `README.md`.

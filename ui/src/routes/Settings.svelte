@@ -1,7 +1,7 @@
 <script lang="ts">
   import { connectionState, themeName, themeMode, themes, type ThemeMode } from "../stores/theme";
   import { versionInfo } from "../stores/api";
-  import { showCapabilityTags } from "../stores/modelDisplay";
+  import { showCapabilityTags, showSidebarAliases } from "../stores/modelDisplay";
   import { showGenerationStats } from "../stores/generationStats";
   import * as Select from "$lib/components/ui/select/index.js";
   import * as Switch from "$lib/components/ui/switch/index.js";
@@ -62,14 +62,25 @@
       <div>
         <Label.Root for="show-capability-tags" class="text-sm">Show capability tags</Label.Root>
         <p class="text-muted-foreground text-xs">
-          Show all capability badges next to each model, mirroring the Details tab
-          (vision, tools, context window, and more).
+          Show capability and feature badges next to each model: vision, tools, MoE, MTP,
+          n-gram table, context window, and more.
         </p>
       </div>
       <Switch.Root
         id="show-capability-tags"
         checked={$showCapabilityTags}
         onCheckedChange={(v) => showCapabilityTags.set(v)}
+      />
+    </div>
+    <div class="flex items-start justify-between gap-4">
+      <div>
+        <Label.Root for="show-sidebar-aliases" class="text-sm">Show aliases in the sidebar</Label.Root>
+        <p class="text-muted-foreground text-xs">Show a model's aliases beside its ID in the sidebar's model list.</p>
+      </div>
+      <Switch.Root
+        id="show-sidebar-aliases"
+        checked={$showSidebarAliases}
+        onCheckedChange={(v) => showSidebarAliases.set(v)}
       />
     </div>
   </div>
