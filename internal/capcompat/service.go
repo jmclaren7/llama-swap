@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
+	"regexp"
 	"sync"
 	"time"
 
@@ -84,8 +86,21 @@ func New(cache store.CacheRepository, logger *logmon.Monitor) *Service {
 // The hash covers the fields that decide what the upstream will report, so
 // editing a model's command invalidates its entry instead of serving values
 // discovered from the old one.
+//
+// The port a ${PORT} macro was filled with is left out. Ports are handed out
+// in model-ID order, so adding or removing one model renumbers the ones
+// after it, and hashing the number would drop what was discovered for each
+// of them.
 func LocalKey(modelID string, mc config.ModelConfig) string {
-	sum := sha256.Sum256([]byte(mc.Cmd + "\x00" + mc.Proxy + "\x00" + mc.UseModelName))
+	cmd, proxy := mc.Cmd, mc.Proxy
+	if u, err := url.Parse(proxy); err == nil && u.Port() != "" {
+		port := regexp.MustCompile(`\b` + regexp.QuoteMeta(u.Port()) + `\b`)
+		if port.MatchString(cmd) {
+			cmd = port.ReplaceAllString(cmd, "${PORT}")
+			proxy = port.ReplaceAllString(proxy, "${PORT}")
+		}
+	}
+	sum := sha256.Sum256([]byte(cmd + "\x00" + proxy + "\x00" + mc.UseModelName))
 	return "capcompat:v1:local:" + modelID + ":" + hex.EncodeToString(sum[:4])
 }
 

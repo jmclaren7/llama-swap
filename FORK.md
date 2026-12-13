@@ -88,6 +88,17 @@ Files: `internal/configedit/addmodel.go`, `internal/configedit/addmodel_test.go`
 `docs/kb/guides/operations/downloading-models.md`,
 `docs/kb/guides/configuration/editing-aliases.md`.
 
+### Keep discovered capabilities when a model's port changes
+
+`capcompat.LocalKey` no longer hashes the port a `${PORT}` macro was filled
+with. Ports are handed out in model-ID order, so adding or removing one model
+renumbered the models after it and dropped their cached capabilities.
+
+Rationale: the fork adds and removes models from the UI, which made the loss
+routine. This one is a candidate to send upstream.
+
+Files: `internal/capcompat/service.go`, `internal/capcompat/service_test.go`.
+
 ### Fork documentation
 
 This file and the fork notice at the top of `README.md`.
