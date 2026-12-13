@@ -12,7 +12,9 @@ updated: 2026-12-10
 llama-swap reads its config and normally never writes it. Started with
 `-edit-config`, it may change the `aliases` list of a model. Together with
 `-models-dir` it may also add a model for a downloaded file, as a copy of an
-existing model's block (see `guides/operations/downloading-models`).
+existing model's block (see `guides/operations/downloading-models`). It may
+also change a model's settings and remove a model (see
+`guides/configuration/editing-models`).
 
 ```bash
 llama-swap -config config.yaml -watch-config -edit-config

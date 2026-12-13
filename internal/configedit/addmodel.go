@@ -69,6 +69,11 @@ type Addition struct {
 	// and CapacityNote, if set, takes their place.
 	Capacities   map[string]int
 	CapacityNote string
+	// TTL replaces the copied ttl when set.
+	TTL *int
+	// Options sets llama-server options from the modelinfo catalog in the
+	// copied cmd. An empty value takes the argument out.
+	Options map[string]string
 	// Check sees the new model as the loader produced it, before anything
 	// is written.
 	Check func(config.ModelConfig) error
@@ -83,7 +88,9 @@ type Added struct {
 
 // block is a model's lines in a source file.
 type block struct {
-	f         *sourceFile
+	f *sourceFile
+	// keyLine is the index of the line holding the model's ID.
+	keyLine   int
 	keyIndent string
 	indent    string
 	quoted    bool
@@ -161,6 +168,7 @@ func findBlock(files []*sourceFile, id string) (*block, error) {
 
 	b := &block{
 		f:         f,
+		keyLine:   key.Line - 1,
 		keyIndent: strings.Repeat(" ", key.Column-1),
 		indent:    strings.Repeat(" ", first.Column-1),
 		quoted:    key.Style&(yaml.DoubleQuotedStyle|yaml.SingleQuotedStyle) != 0,
@@ -248,31 +256,93 @@ func (b *block) template(id string) (Template, error) {
 	return t, nil
 }
 
-// derive returns the body of the new model: the copied block with the
-// identity keys replaced and the model file and capacities swapped.
-func (b *block) derive(a Addition) ([]string, error) {
+// rewrite is a set of changes to a model's block.
+type rewrite struct {
+	// fresh makes the result a new model: name, description and aliases
+	// are dropped and the name and description here written in their
+	// place, and every capacity comment goes, because it describes the
+	// model the block was copied from.
+	fresh bool
+	// name and description are left alone when nil. An empty string takes
+	// the key out.
+	name, description *string
+	// modelArg replaces the cmd's model file when set.
+	modelArg     string
+	capacities   map[string]int
+	capacityNote string
+	// scalars are one-line keys to set, such as ttl, as YAML text.
+	scalars map[string]string
+	options map[string]string
+	// id names the model in error messages.
+	id string
+}
+
+var scalarLine = regexp.MustCompile(`^([A-Za-z_]+:\s*)(\S+)(\s+#.*)?$`)
+
+// lastContent returns the index after the last line of lines that is not
+// blank.
+func lastContent(lines []string) int {
+	n := len(lines)
+	for n > 0 && strings.TrimSpace(lines[n-1]) == "" {
+		n--
+	}
+	return n
+}
+
+// apply returns the model's body with the changes made.
+func (b *block) apply(r rewrite) ([]string, error) {
 	segs, err := b.segments()
 	if err != nil {
 		return nil, err
 	}
 	var out []string
-	if a.Name != "" {
-		out = append(out, "name: "+quote(a.Name))
-	}
-	if a.Description != "" {
-		out = append(out, "description: "+quote(a.Description))
-	}
 	pools := map[string]bool{}
+	seen := map[string]bool{}
+	labels := map[string]*string{"name": r.name, "description": r.description}
 	for _, s := range segs {
 		lines := slices.Clone(b.body[s.start:s.end])
+		own := s.keyLine - s.start
+		seen[s.key] = true
 		switch s.key {
-		case "name", "description", "aliases":
-			continue
+		case "aliases":
+			if r.fresh {
+				continue
+			}
+		case "name", "description":
+			if r.fresh {
+				seen[s.key] = false
+				continue
+			}
+			if want := labels[s.key]; want != nil {
+				rest := lines[own+lastContent(lines[own:]):]
+				lines = lines[:own:own]
+				if *want != "" {
+					lines = append(lines, s.key+": "+quote(*want))
+				} else {
+					seen[s.key] = false
+				}
+				lines = append(lines, rest...)
+			}
 		case "cmd":
-			text := strings.Join(lines[s.keyLine-s.start:], "\n")
-			loc := modelArgPattern.FindStringSubmatchIndex(text)
-			text = text[:loc[2]] + a.ModelArg + text[loc[3]:]
-			lines = append(lines[:s.keyLine-s.start], strings.Split(text, "\n")...)
+			if r.modelArg != "" {
+				text := strings.Join(lines[own:], "\n")
+				loc := modelArgPattern.FindStringSubmatchIndex(text)
+				if loc == nil {
+					return nil, fmt.Errorf("%w: the cmd of model %q has no -m or --model argument to replace", ErrUnsupported, r.id)
+				}
+				text = text[:loc[2]] + r.modelArg + text[loc[3]:]
+				lines = append(lines[:own:own], strings.Split(text, "\n")...)
+			}
+			if len(r.options) > 0 {
+				if s.value.Kind != yaml.ScalarNode {
+					return nil, fmt.Errorf("%w: cmd is not text", ErrUnsupported)
+				}
+				tail, err := setCmdOptions(lines[own:], s.value.Style, r.options)
+				if err != nil {
+					return nil, err
+				}
+				lines = append(lines[:own:own], tail...)
+			}
 		case "capacities":
 			current, err := b.capacities(s)
 			if err != nil {
@@ -281,28 +351,83 @@ func (b *block) derive(a Addition) ([]string, error) {
 			for i := 0; i+1 < len(s.value.Content); i += 2 {
 				c := current[i/2]
 				pools[c.Pool] = true
-				if v, ok := a.Capacities[c.Pool]; ok {
+				v, changed := r.capacities[c.Pool]
+				changed = changed && v != c.Value
+				if !r.fresh && !changed {
+					continue
+				}
+				if changed {
 					c.Value = v
 				}
 				at := s.value.Content[i+1].Line - 1 - s.start
 				line := capacityLine.FindStringSubmatch(lines[at])[1] + strconv.Itoa(c.Value)
-				if a.CapacityNote != "" {
-					line += "   # " + a.CapacityNote
+				if r.capacityNote != "" {
+					line += "   # " + r.capacityNote
 				}
 				lines[at] = line
+			}
+		default:
+			if v, ok := r.scalars[s.key]; ok {
+				m := scalarLine.FindStringSubmatch(lines[own])
+				if m == nil || lastContent(lines[own:]) != 1 {
+					return nil, fmt.Errorf("%w: %s of model %q is not a plain value on one line", ErrUnsupported, s.key, r.id)
+				}
+				lines[own] = m[1] + v + m[3]
 			}
 		}
 		out = append(out, lines...)
 	}
-	for pool := range a.Capacities {
-		if !pools[pool] {
-			return nil, fmt.Errorf("%w: model %q declares no capacity in pool %q", ErrInvalidModel, a.From, pool)
+
+	var head []string
+	for _, key := range []string{"name", "description"} {
+		if want := labels[key]; want != nil && *want != "" && !seen[key] {
+			head = append(head, key+": "+quote(*want))
 		}
 	}
-	for len(out) > 0 && strings.TrimSpace(out[len(out)-1]) == "" {
-		out = out[:len(out)-1]
+	out = append(head, out...)
+	out = out[:lastContent(out)]
+
+	var extra []string
+	for key := range r.scalars {
+		if !seen[key] {
+			extra = append(extra, key)
+		}
+	}
+	slices.Sort(extra)
+	for _, key := range extra {
+		out = append(out, key+": "+r.scalars[key])
+	}
+
+	var missing []string
+	for pool := range r.capacities {
+		if !pools[pool] {
+			missing = append(missing, pool)
+		}
+	}
+	slices.Sort(missing)
+	switch {
+	case len(missing) == 0:
+	case seen["capacities"] || r.fresh:
+		return nil, fmt.Errorf("%w: model %q declares no capacity in pool %q", ErrInvalidModel, r.id, missing[0])
+	default:
+		out = append(out, "capacities:")
+		for _, pool := range missing {
+			line := "  " + quoteKey(pool) + ": " + strconv.Itoa(r.capacities[pool])
+			if r.capacityNote != "" {
+				line += "   # " + r.capacityNote
+			}
+			out = append(out, line)
+		}
 	}
 	return out, nil
+}
+
+// quoteKey writes a mapping key, quoted unless it is plainly safe bare.
+func quoteKey(s string) string {
+	if plainKey.MatchString(s) && !slices.Contains([]string{"true", "false", "null", "yes", "no", "on", "off", "y", "n"}, strings.ToLower(s)) {
+		return s
+	}
+	return quote(s)
 }
 
 func checkLabel(what, s string, limit int) error {
@@ -331,12 +456,26 @@ func (a Addition) validate() error {
 	if err := checkLabel("capacity note", a.CapacityNote, 200); err != nil {
 		return err
 	}
-	for pool, v := range a.Capacities {
+	return checkSettings(a.Capacities, a.TTL)
+}
+
+func checkSettings(capacities map[string]int, ttl *int) error {
+	for pool, v := range capacities {
 		if v < 0 {
 			return fmt.Errorf("%w: the capacity in pool %q is negative", ErrInvalidModel, pool)
 		}
 	}
+	if ttl != nil && *ttl < 0 {
+		return fmt.Errorf("%w: ttl is negative", ErrInvalidModel)
+	}
 	return nil
+}
+
+func ttlScalar(ttl *int) map[string]string {
+	if ttl == nil {
+		return nil
+	}
+	return map[string]string{"ttl": strconv.Itoa(*ttl)}
 }
 
 // Templates lists the models AddModel can copy, in the order they are
@@ -378,6 +517,10 @@ func (e *Editor) AddModel(a Addition, write bool) (Added, error) {
 	if err := a.validate(); err != nil {
 		return Added{}, err
 	}
+	options, err := normalizeOptions(a.Options)
+	if err != nil {
+		return Added{}, err
+	}
 	if _, err := config.LoadConfigSources(e.ConfigPath, e.ConfigDir); err != nil {
 		return Added{}, fmt.Errorf("%w: the config on disk does not load, fix it first: %v", ErrUnsupported, err)
 	}
@@ -403,14 +546,17 @@ func (e *Editor) AddModel(a Addition, write bool) (Added, error) {
 	if _, err := tpl.template(a.From); err != nil {
 		return Added{}, err
 	}
-	body, err := tpl.derive(a)
+	body, err := tpl.apply(rewrite{
+		fresh: true, id: a.From, name: &a.Name, description: &a.Description, modelArg: a.ModelArg,
+		capacities: a.Capacities, capacityNote: a.CapacityNote, scalars: ttlScalar(a.TTL), options: options,
+	})
 	if err != nil {
 		return Added{}, err
 	}
 
 	key := quote(a.ID)
-	if !tpl.quoted && plainKey.MatchString(a.ID) && !slices.Contains([]string{"true", "false", "null", "yes", "no", "on", "off", "y", "n"}, strings.ToLower(a.ID)) {
-		key = a.ID
+	if !tpl.quoted {
+		key = quoteKey(a.ID)
 	}
 	text := []string{tpl.keyIndent + key + ":"}
 	for _, line := range body {
@@ -444,6 +590,9 @@ func (e *Editor) AddModel(a Addition, write bool) (Added, error) {
 	after, err := findBlock([]*sourceFile{edited}, a.From)
 	if err != nil || !slices.Equal(after.body, tpl.body) {
 		return Added{}, fmt.Errorf("internal error: adding %q would have changed model %q", a.ID, a.From)
+	}
+	if err := checkOptions(model.Cmd, options); err != nil {
+		return Added{}, fmt.Errorf("%w: %v", ErrUnsupported, err)
 	}
 	if a.Check != nil {
 		if err := a.Check(model); err != nil {

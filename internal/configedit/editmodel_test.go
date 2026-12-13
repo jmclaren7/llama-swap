@@ -1,0 +1,357 @@
+package configedit
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/mostlygeek/llama-swap/internal/config"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
+)
+
+func strp(s string) *string { return &s }
+func intp(n int) *int       { return &n }
+
+func loadModels(t *testing.T, path string) map[string]config.ModelConfig {
+	t.Helper()
+	cfg, err := config.LoadConfig(path)
+	require.NoError(t, err)
+	return cfg.Models
+}
+
+func TestConfigEdit_CmdOptions(t *testing.T) {
+	block := []string{
+		"cmd: |",
+		"  ${server} --jinja",
+		"  # --ctx-size 1 is a note, not an argument",
+		"  -m ${models}/a.gguf",
+		"  --ctx-size 65536 -np 2",
+		"  --lazy-mode=auto",
+		"",
+	}
+	set := func(lines []string, values map[string]string) string {
+		t.Helper()
+		out, err := setCmdOptions(lines, yaml.LiteralStyle, values)
+		require.NoError(t, err)
+		return strings.Join(out, "\n")
+	}
+
+	got := set(block, map[string]string{"ctx-size": "32768", "lazy-mode": "on", "jinja": "off", "temp": "0.7", "parallel": ""})
+	assert.Equal(t, strings.Join([]string{
+		"cmd: |",
+		"  ${server} --no-jinja",
+		"  # --ctx-size 1 is a note, not an argument",
+		"  -m ${models}/a.gguf",
+		"  --ctx-size 32768",
+		"  --lazy-mode=on",
+		"  --temp 0.7",
+		"",
+	}, "\n"), got)
+
+	t.Run("a line left empty goes", func(t *testing.T) {
+		got := set(block, map[string]string{"lazy-mode": "", "ctx-size": "", "parallel": ""})
+		assert.Equal(t, "cmd: |\n  ${server} --jinja\n  # --ctx-size 1 is a note, not an argument\n  -m ${models}/a.gguf\n", got)
+	})
+
+	t.Run("the last use decides and the earlier ones go", func(t *testing.T) {
+		got := set([]string{"cmd: |", "  srv -c 1 --ctx-size 2", "  -c 3 -m a.gguf"}, map[string]string{"ctx-size": "4"})
+		assert.Equal(t, "cmd: |\n  srv\n  -c 4 -m a.gguf", got)
+	})
+
+	t.Run("a switch with no off spelling is taken out", func(t *testing.T) {
+		got := set([]string{"cmd: |", "  srv --cpu-moe", "  -m a.gguf"}, map[string]string{"cpu-moe": "off"})
+		assert.Equal(t, "cmd: |\n  srv\n  -m a.gguf", got)
+		got = set([]string{"cmd: |", "  srv", "  -m a.gguf"}, map[string]string{"cpu-moe": "on"})
+		assert.Equal(t, "cmd: |\n  srv\n  -m a.gguf\n  --cpu-moe", got)
+	})
+
+	t.Run("continuation lines", func(t *testing.T) {
+		got := set([]string{"cmd: |", "  srv \\", "    --ctx-size 8192 \\", "    -m a.gguf"}, map[string]string{"ctx-size": "", "top-k": "20"})
+		assert.Equal(t, "cmd: |\n  srv \\\n    -m a.gguf\n    --top-k 20", got)
+	})
+
+	t.Run("an argument on the key line is changed there", func(t *testing.T) {
+		got := set([]string{"cmd: srv -m a.gguf --ctx-size 4096"}, map[string]string{"ctx-size": "8192"})
+		assert.Equal(t, "cmd: srv -m a.gguf --ctx-size 8192", got)
+	})
+
+	for name, tc := range map[string]struct {
+		lines  []string
+		style  yaml.Style
+		values map[string]string
+		want   error
+	}{
+		"nothing to add to":  {[]string{"cmd: srv -m a.gguf"}, 0, map[string]string{"ctx-size": "8192"}, ErrUnsupported},
+		"quoted cmd":         {[]string{`cmd: "srv`, `  -m a.gguf"`}, yaml.DoubleQuotedStyle, map[string]string{"ctx-size": "8192"}, ErrUnsupported},
+		"quotes on the line": {[]string{"cmd: |", `  srv --ctx-size 1 --alias "my model"`}, yaml.LiteralStyle, map[string]string{"ctx-size": "8192"}, ErrUnsupported},
+		"value on next line": {[]string{"cmd: |", "  srv --ctx-size", "  4096"}, yaml.LiteralStyle, map[string]string{"ctx-size": "8192"}, ErrUnsupported},
+		"not in the catalog": {[]string{"cmd: |", "  srv"}, yaml.LiteralStyle, map[string]string{"log-file": "/etc/passwd"}, ErrInvalidModel},
+		"only comment lines": {[]string{"cmd: |", "  # nothing"}, yaml.LiteralStyle, map[string]string{"ctx-size": "8192"}, ErrUnsupported},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := setCmdOptions(tc.lines, tc.style, tc.values)
+			assert.ErrorIs(t, err, tc.want)
+		})
+	}
+}
+
+func TestConfigEdit_AddModelWithOptions(t *testing.T) {
+	e, path := writeConfig(t, capacityConfig)
+	added, err := e.AddModel(Addition{
+		ID: "big-q6-ssd", From: "big-q6", Name: "Big, table on disk", ModelArg: "${models}/big-q6-00001-of-00002.gguf",
+		TTL: intp(600), Options: map[string]string{"lazy-mode": "on", "ctx-size": " 32768 ", "jinja": "off"},
+	}, true)
+	require.NoError(t, err)
+	assert.Equal(t, `  "big-q6-ssd":
+    name: "Big, table on disk"
+    cmd: |
+      ${server}
+      -m ${models}/big-q6-00001-of-00002.gguf
+      --ctx-size 32768
+      --no-jinja
+      --lazy-mode on
+    ttl: 600
+    capacities:
+      a: 52500
+    # keep it loaded if possible
+    evict_cost: 10`, added.Block)
+
+	models := loadModels(t, path)
+	assert.Contains(t, models["big-q6-ssd"].Cmd, "--lazy-mode on")
+	assert.Equal(t, 600, models["big-q6-ssd"].UnloadAfter)
+	assert.Equal(t, 3600, models["big-q6"].UnloadAfter, "the copied model keeps its own")
+
+	for name, tc := range map[string]struct {
+		options map[string]string
+		ttl     *int
+		want    error
+	}{
+		"unknown option": {map[string]string{"log-file": "/tmp/x"}, nil, ErrInvalidModel},
+		"bad value":      {map[string]string{"lazy-mode": "sometimes"}, nil, ErrInvalidModel},
+		"injection":      {map[string]string{"temp": "0.7 --rpc evil:1"}, nil, ErrInvalidModel},
+		"negative ttl":   {nil, intp(-1), ErrInvalidModel},
+	} {
+		t.Run(name, func(t *testing.T) {
+			before := readFile(t, path)
+			_, err := e.AddModel(Addition{ID: "other", From: "big-q6", ModelArg: "/x.gguf", Options: tc.options, TTL: tc.ttl}, true)
+			assert.ErrorIs(t, err, tc.want)
+			assert.Equal(t, before, readFile(t, path))
+		})
+	}
+}
+
+func TestConfigEdit_UpdateModel(t *testing.T) {
+	e, path := writeConfig(t, capacityConfig)
+
+	changed, err := e.UpdateModel(Update{
+		ID: "big-q6", Name: strp("Big"), Description: strp(""), TTL: intp(0),
+		Capacities: map[string]int{"a": 33000}, CapacityNote: "set by hand",
+		Options: map[string]string{"ctx-size": "131072", "spec-type": "ngram-mod"},
+	}, false)
+	require.NoError(t, err)
+	assert.True(t, changed.Changed)
+	assert.Equal(t, capacityConfig, readFile(t, path), "a dry run writes nothing")
+
+	changed, err = e.UpdateModel(Update{
+		ID: "big-q6", Name: strp("Big"), Description: strp(""), TTL: intp(0),
+		Capacities: map[string]int{"a": 33000}, CapacityNote: "set by hand",
+		Options: map[string]string{"ctx-size": "131072", "spec-type": "ngram-mod"},
+	}, true)
+	require.NoError(t, err)
+	want := `  "big-q6":
+    name: "Big"
+    # a client asks for it by this name
+    aliases:
+      - "big"
+    cmd: |
+      ${server}
+      -m ${models}/big-q6-00001-of-00002.gguf
+      --ctx-size 131072
+      --spec-type ngram-mod
+    ttl: 0
+    capacities:
+      a: 33000   # set by hand
+    # keep it loaded if possible
+    evict_cost: 10`
+	assert.Equal(t, want, changed.After)
+	assert.Contains(t, changed.Before, `a: 52500   # 51.3 GiB measured`)
+
+	before, after, _ := strings.Cut(capacityConfig, changed.Before)
+	assert.Equal(t, before+want+after, readFile(t, path), "nothing outside the block moves")
+
+	models := loadModels(t, path)
+	assert.Equal(t, "Big", models["big-q6"].Name)
+	assert.Empty(t, models["big-q6"].Description)
+	assert.Equal(t, []string{"big"}, models["big-q6"].Aliases)
+	assert.Equal(t, int64(33000), models["big-q6"].Capacities["a"])
+
+	t.Run("asking for what is there changes nothing", func(t *testing.T) {
+		text := readFile(t, path)
+		changed, err := e.UpdateModel(Update{ID: "big-q6", Name: strp("Big"), Capacities: map[string]int{"a": 33000}, CapacityNote: "another note", Options: map[string]string{"ctx-size": "131072"}}, true)
+		require.NoError(t, err)
+		assert.False(t, changed.Changed)
+		assert.Equal(t, text, readFile(t, path))
+	})
+
+	t.Run("a comment stays on a capacity that does not change", func(t *testing.T) {
+		changed, err := e.UpdateModel(Update{ID: "big-q6", TTL: intp(60), Capacities: map[string]int{"a": 33000}, CapacityNote: "new"}, true)
+		require.NoError(t, err)
+		assert.Contains(t, changed.After, "a: 33000   # set by hand")
+		assert.Contains(t, changed.After, "ttl: 60")
+	})
+
+	t.Run("keys the model does not have are added", func(t *testing.T) {
+		changed, err := e.UpdateModel(Update{ID: "small", Name: strp("Small"), Description: strp("The small one."), TTL: intp(120)}, true)
+		require.NoError(t, err)
+		assert.Equal(t, `  "small":
+    name: "Small"
+    description: "The small one."
+    cmd: ${server} --model=/srv/models/small.gguf
+    capacities:
+      b: 350
+    ttl: 120`, changed.After)
+		assert.Equal(t, 120, loadModels(t, path)["small"].UnloadAfter)
+		assert.Contains(t, readFile(t, path), "    ttl: 120\n\n\nrouting:", "the gap after the last model stays")
+	})
+
+	for name, tc := range map[string]struct {
+		u    Update
+		want error
+	}{
+		"unknown model":         {Update{ID: "nope", Name: strp("x")}, ErrModelNotFound},
+		"cmd on one line":       {Update{ID: "small", Options: map[string]string{"ctx-size": "4096"}}, ErrUnsupported},
+		"pool it does not have": {Update{ID: "big-q6", Capacities: map[string]int{"b": 1}}, ErrInvalidModel},
+		"bad option":            {Update{ID: "big-q6", Options: map[string]string{"ctx-size": "lots"}}, ErrInvalidModel},
+		"name on two lines":     {Update{ID: "big-q6", Name: strp("a\nb")}, ErrInvalidModel},
+		"negative capacity":     {Update{ID: "big-q6", Capacities: map[string]int{"a": -1}}, ErrInvalidModel},
+	} {
+		t.Run(name, func(t *testing.T) {
+			text := readFile(t, path)
+			_, err := e.UpdateModel(tc.u, true)
+			assert.ErrorIs(t, err, tc.want)
+			assert.Equal(t, text, readFile(t, path))
+		})
+	}
+}
+
+func TestConfigEdit_UpdateModelAgainstMacros(t *testing.T) {
+	e, path := writeConfig(t, `macros:
+  server: /bin/true --port ${PORT} --jinja --spec-type draft-mtp
+models:
+  m:
+    cmd: |
+      ${server}
+      -m /a.gguf
+`)
+	changed, err := e.UpdateModel(Update{ID: "m", Options: map[string]string{"jinja": "off", "spec-type": "none"}}, true)
+	require.NoError(t, err)
+	assert.Equal(t, "  m:\n    cmd: |\n      ${server}\n      -m /a.gguf\n      --no-jinja\n      --spec-type none", changed.After)
+	assert.Contains(t, loadModels(t, path)["m"].Cmd, "--spec-type draft-mtp")
+
+	// The macro still supplies the argument, so it cannot go back to the
+	// default by taking the model's own line out.
+	text := readFile(t, path)
+	_, err = e.UpdateModel(Update{ID: "m", Options: map[string]string{"spec-type": ""}}, true)
+	assert.ErrorIs(t, err, ErrUnsupported)
+	assert.ErrorContains(t, err, "a macro in the cmd sets it")
+	assert.Equal(t, text, readFile(t, path))
+
+	// A model with no capacities gets the key.
+	changed, err = e.UpdateModel(Update{ID: "m", Capacities: map[string]int{"gpu 0": 100}, CapacityNote: "a guess"}, false)
+	require.NoError(t, err)
+	assert.Contains(t, changed.After, "    capacities:\n      \"gpu 0\": 100   # a guess")
+}
+
+func TestConfigEdit_RemoveModel(t *testing.T) {
+	e, path := writeConfig(t, capacityConfig)
+
+	changed, err := e.RemoveModel("big-q6", false)
+	require.NoError(t, err)
+	assert.Contains(t, changed.Before, `"big-q6":`)
+	assert.Equal(t, capacityConfig, readFile(t, path), "a dry run writes nothing")
+
+	_, err = e.RemoveModel("big-q6", true)
+	require.NoError(t, err)
+	assert.Equal(t, `macros:
+  models: /srv/models
+  server: /bin/true --port ${PORT}
+
+models:
+
+  # ------------------------------------------------------------ pool a ----
+
+  # ------------------------------------------------------------ pool b ----
+  # the card's models
+
+  "small":
+    cmd: ${server} --model=/srv/models/small.gguf
+    capacities:
+      b: 350
+
+
+routing:
+  router:
+    use: capacity
+    settings:
+      capacity:
+        pools:
+          a: 90000
+          b: 11800
+`, readFile(t, path))
+	models := loadModels(t, path)
+	assert.NotContains(t, models, "big-q6")
+	assert.Contains(t, models["small"].Cmd, "--port", "the model that is left was renumbered, which is not a change")
+
+	_, err = e.RemoveModel("big-q6", true)
+	assert.ErrorIs(t, err, ErrModelNotFound)
+
+	t.Run("a model something else refers to stays", func(t *testing.T) {
+		e, path := writeConfig(t, `models:
+  a:
+    cmd: /bin/true -m /a.gguf --port ${PORT}
+  b:
+    cmd: /bin/true -m /b.gguf --port ${PORT}
+groups:
+  pair:
+    members: [a, b]
+`)
+		text := readFile(t, path)
+		_, err := e.RemoveModel("a", true)
+		assert.ErrorIs(t, err, ErrInvalidModel)
+		assert.ErrorContains(t, err, "something else in it refers to the model")
+		assert.Equal(t, text, readFile(t, path))
+	})
+
+	t.Run("the last model in the file", func(t *testing.T) {
+		e, path := writeConfig(t, "models:\n  a:\n    cmd: /bin/true -m /a.gguf --port ${PORT}\n\n  b:\n    cmd: /bin/true -m /b.gguf --port ${PORT}\n")
+		_, err := e.RemoveModel("b", true)
+		require.NoError(t, err)
+		assert.Equal(t, "models:\n  a:\n    cmd: /bin/true -m /a.gguf --port ${PORT}\n", readFile(t, path))
+	})
+}
+
+func TestConfigEdit_ModelSettings(t *testing.T) {
+	e, path := writeConfig(t, capacityConfig)
+	s, err := e.ModelSettings("big-q6")
+	require.NoError(t, err)
+	assert.True(t, s.Editable)
+	assert.Equal(t, path, s.Source)
+	assert.Equal(t, "Big (Q6)", s.Name)
+	assert.Equal(t, "The big one.", s.Description)
+	assert.Equal(t, 3600, s.TTL)
+	assert.Equal(t, []Capacity{{Pool: "a", Value: 52500}}, s.Capacities)
+	assert.Equal(t, map[string]string{"ctx-size": "65536"}, s.Options)
+	assert.True(t, strings.HasPrefix(s.Block, `  "big-q6":`))
+	assert.True(t, strings.HasSuffix(s.Block, "evict_cost: 10"))
+
+	_, err = e.ModelSettings("nope")
+	assert.ErrorIs(t, err, ErrModelNotFound)
+
+	e, _ = writeConfig(t, "models:\n  flow: {cmd: \"/bin/true -m /a.gguf --port ${PORT}\", name: Flow}\n")
+	s, err = e.ModelSettings("flow")
+	require.NoError(t, err)
+	assert.False(t, s.Editable)
+	assert.Equal(t, "Flow", s.Name)
+	assert.Contains(t, s.Reason, "not written as a block of keys")
+}
