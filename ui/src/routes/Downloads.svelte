@@ -1,13 +1,16 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
-  import { Check, Copy, Download, ExternalLink, Search, Trash2, X } from "@lucide/svelte";
+  import { link } from "svelte-spa-router";
+  import { Check, Copy, Download, ExternalLink, Plus, Search, Trash2, X } from "@lucide/svelte";
   import { Button } from "$lib/components/ui/button/index.js";
   import { Input } from "$lib/components/ui/input/index.js";
   import Tag from "../components/Tag.svelte";
+  import AddModelPanel from "../components/downloads/AddModelPanel.svelte";
   import { copyText } from "../lib/clipboard";
   import { formatRelativeTime } from "../lib/format";
   import {
     absolutePath,
+    canAddFile,
     deleteFile,
     fetchDownloads,
     formatBytes,
@@ -21,6 +24,7 @@
     type DownloadJob,
     type DownloadsStatus,
     type LocalFile,
+    type ModelDraft,
     type RepoGroup,
     type RepoListing,
   } from "../lib/downloadsApi";
@@ -40,12 +44,15 @@
   let confirming = $state("");
   let fileError = $state("");
   let copiedPath = $state("");
+  let adding = $state("");
+  let added = $state<ModelDraft | null>(null);
 
   let models = $derived(listing?.groups.filter((g) => g.kind === "model") ?? []);
   let projectors = $derived(listing?.groups.filter((g) => g.kind === "projector") ?? []);
   let others = $derived(listing?.groups.filter((g) => g.kind === "other") ?? []);
   // Newest first: the job the user just started is the one they look for.
   let jobs = $derived([...(status?.jobs ?? [])].reverse());
+  let addable = $derived(status?.files.some(canAddFile) ?? false);
 
   let timer: ReturnType<typeof setTimeout> | undefined;
   let stopped = false;
@@ -128,6 +135,17 @@
     } catch (cause) {
       fileError = cause instanceof Error ? cause.message : String(cause);
     }
+  }
+
+  // The config is reloaded a moment after it is written, and only then does
+  // the file show as used, so the list is read again once that has happened.
+  function modelAdded(model: ModelDraft) {
+    added = model;
+    adding = "";
+    pollNow();
+    setTimeout(() => {
+      if (!stopped) pollNow();
+    }, 2500);
   }
 
   async function copy(path: string) {
@@ -361,6 +379,24 @@
         <p class="mb-2 text-sm text-muted-foreground">
           A file is served once a model in the configuration names it in its <code class="font-mono">cmd</code>.
         </p>
+        {#if addable && !status.can_add}
+          <p class="mb-2 text-sm text-muted-foreground">
+            To add one to the configuration from here, start llama-swap with <code class="font-mono">-edit-config</code> as well.
+          </p>
+        {/if}
+        {#if added}
+          <div class="mb-2 flex flex-wrap items-start gap-x-3 gap-y-1 rounded-md border border-green-500/50 bg-green-500/10 p-3 text-sm">
+            <p class="min-w-0 flex-1">
+              Added
+              <a class="font-mono underline underline-offset-4" href="/models/{encodeURIComponent(added.id)}" use:link>{added.id}</a>
+              to <code class="font-mono break-all">{added.source}</code>.
+              {#if added.capacities.length > 0}
+                Its capacity is not measured: load it once and compare what it takes with what is declared.
+              {/if}
+            </p>
+            <Button variant="ghost" size="sm" onclick={() => (added = null)} aria-label="Dismiss"><X /></Button>
+          </div>
+        {/if}
         {#if fileError}
           <p class="mb-2 text-sm text-destructive">{fileError}</p>
         {/if}
@@ -393,6 +429,19 @@
                   <Button variant="ghost" size="sm" onclick={() => (confirming = "")}>Keep</Button>
                 </span>
               {:else}
+                {#if status.can_add && canAddFile(file) && adding !== file.path}
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    title="Add a model that loads this file"
+                    onclick={() => {
+                      adding = file.path;
+                      added = null;
+                    }}
+                  >
+                    <Plus /> Add to config
+                  </Button>
+                {/if}
                 <Button variant="ghost" size="sm" onclick={() => copy(full)} title="Copy {full}">
                   {#if copiedPath === full}
                     <Check /> Copied
@@ -413,6 +462,9 @@
                 >
                   <Trash2 />
                 </Button>
+              {/if}
+              {#if adding === file.path}
+                <AddModelPanel file={file.path} onclose={() => (adding = "")} onadded={modelAdded} />
               {/if}
             </li>
           {/each}

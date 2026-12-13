@@ -1,0 +1,228 @@
+<script lang="ts">
+  import { onDestroy, onMount } from "svelte";
+  import { Button } from "$lib/components/ui/button/index.js";
+  import { Input } from "$lib/components/ui/input/index.js";
+  import { Label } from "$lib/components/ui/label/index.js";
+  import * as Select from "$lib/components/ui/select/index.js";
+  import {
+    addModel,
+    capacityHint,
+    draftModel,
+    formatBytes,
+    type AddModelRequest,
+    type ModelDraft,
+  } from "../../lib/downloadsApi";
+
+  interface Props {
+    /** Path of the file, relative to the models directory. */
+    file: string;
+    onclose: () => void;
+    onadded: (model: ModelDraft) => void;
+  }
+
+  let { file, onclose, onadded }: Props = $props();
+
+  let draft = $state<ModelDraft | null>(null);
+  let error = $state("");
+  let pending = $state(true);
+  let saving = $state(false);
+
+  let id = $state("");
+  let from = $state("");
+  let name = $state("");
+  let description = $state("");
+  let capacities = $state<Record<string, string>>({});
+
+  // Every keystroke asks the server for the draft again, so an answer is
+  // only used while it is still the latest one asked for.
+  let sequence = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  function capacityValue(text: string): number | undefined {
+    return /^\d+$/.test(text.trim()) ? Number(text.trim()) : undefined;
+  }
+
+  let capacityProblem = $derived(
+    Object.entries(capacities).some(([, text]) => capacityValue(text) === undefined) ? "A capacity must be a whole number." : "",
+  );
+  let problem = $derived(error || capacityProblem || draft?.problem || "");
+  let canSave = $derived(draft?.block !== undefined && draft.block !== "" && problem === "" && !pending && !saving);
+
+  function request(): AddModelRequest {
+    const values: Record<string, number> = {};
+    for (const [pool, text] of Object.entries(capacities)) {
+      const value = capacityValue(text);
+      if (value !== undefined) values[pool] = value;
+    }
+    return { file, from, id: id.trim(), name: name.trim(), description: description.trim(), capacities: values };
+  }
+
+  // adopt says which fields the server's suggestions replace: all of them
+  // when the panel opens, the ones that follow the copied model when that
+  // changes, and none while the user is typing.
+  async function load(wanted: AddModelRequest, adopt: "all" | "template" | "none") {
+    const mine = ++sequence;
+    pending = true;
+    try {
+      const got = await draftModel(wanted);
+      if (mine !== sequence) return;
+      draft = got;
+      error = "";
+      if (adopt === "all") {
+        id = got.id;
+        name = got.name;
+      }
+      if (adopt !== "none") {
+        from = got.from;
+        description = got.description;
+        capacities = Object.fromEntries(got.capacities.map((c) => [c.pool, String(c.value)]));
+      }
+    } catch (cause) {
+      if (mine !== sequence) return;
+      error = cause instanceof Error ? cause.message : String(cause);
+    } finally {
+      if (mine === sequence) pending = false;
+    }
+  }
+
+  function chooseTemplate(value: string) {
+    clearTimeout(timer);
+    from = value;
+    void load({ file, from: value, id: id.trim(), name: name.trim() }, "template");
+  }
+
+  function edited() {
+    clearTimeout(timer);
+    pending = true;
+    timer = setTimeout(() => void load(request(), "none"), 350);
+  }
+
+  async function save() {
+    if (!canSave) return;
+    saving = true;
+    error = "";
+    try {
+      onadded(await addModel(request()));
+    } catch (cause) {
+      error = cause instanceof Error ? cause.message : String(cause);
+    } finally {
+      saving = false;
+    }
+  }
+
+  onMount(() => void load({ file }, "all"));
+  onDestroy(() => {
+    sequence++;
+    clearTimeout(timer);
+  });
+</script>
+
+<div class="mt-2 w-full rounded-md border bg-muted/30 p-3">
+  <div class="mb-3 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+    <h5 class="text-sm font-semibold">Add to the configuration</h5>
+    {#if draft}
+      <span class="text-xs text-muted-foreground">{formatBytes(draft.size)} in all</span>
+    {/if}
+  </div>
+
+  {#if !draft}
+    <p class="text-sm {error ? 'text-destructive' : 'text-muted-foreground'}">{error || "Working it out…"}</p>
+    <div class="mt-3">
+      <Button variant="ghost" size="sm" onclick={onclose}>Close</Button>
+    </div>
+  {:else}
+    <form
+      class="grid gap-3 sm:grid-cols-2"
+      onsubmit={(e) => {
+        e.preventDefault();
+        void save();
+      }}
+    >
+      <div class="flex flex-col gap-1">
+        <Label for="add-model-id" class="text-xs">Model ID</Label>
+        <Input id="add-model-id" type="text" class="h-8 font-mono text-sm" bind:value={id} oninput={edited} />
+      </div>
+
+      <div class="flex flex-col gap-1">
+        <Label for="add-model-from" class="text-xs">Copy settings from</Label>
+        {#if draft.templates.length > 0}
+          <Select.Root type="single" value={from} onValueChange={chooseTemplate}>
+            <Select.Trigger id="add-model-from" size="sm" class="h-8 w-full font-mono text-sm">
+              {from || "Choose a model"}
+            </Select.Trigger>
+            <Select.Content>
+              {#each draft.templates as template (template.id)}
+                <Select.Item value={template.id}>
+                  <span class="font-mono">{template.id}</span>
+                  {#if template.name}
+                    <span class="text-xs text-muted-foreground">{template.name}</span>
+                  {/if}
+                </Select.Item>
+              {/each}
+            </Select.Content>
+          </Select.Root>
+        {:else}
+          <span class="text-sm text-muted-foreground">No model can be copied.</span>
+        {/if}
+      </div>
+
+      <div class="flex flex-col gap-1">
+        <Label for="add-model-name" class="text-xs">Name</Label>
+        <Input id="add-model-name" type="text" class="h-8 text-sm" bind:value={name} oninput={edited} />
+      </div>
+
+      <div class="flex flex-col gap-1">
+        <Label for="add-model-description" class="text-xs">Description</Label>
+        <Input id="add-model-description" type="text" class="h-8 text-sm" bind:value={description} oninput={edited} />
+      </div>
+
+      {#each draft.capacities as capacity (capacity.pool)}
+        {@const value = capacityValue(capacities[capacity.pool] ?? "")}
+        <div class="flex flex-col gap-1 sm:col-span-2">
+          <Label for="add-model-capacity-{capacity.pool}" class="text-xs">
+            Capacity taken from pool <code class="font-mono">{capacity.pool}</code>
+          </Label>
+          <Input
+            id="add-model-capacity-{capacity.pool}"
+            type="text"
+            inputmode="numeric"
+            class="h-8 w-40 font-mono text-sm"
+            bind:value={capacities[capacity.pool]}
+            oninput={edited}
+          />
+          {#if value !== undefined}
+            <span class="text-xs text-muted-foreground">{capacityHint(capacity, value, draft.from)}</span>
+          {/if}
+        </div>
+      {/each}
+
+      <!-- Enter in a field saves, like the button below. -->
+      <button type="submit" class="hidden" tabindex="-1" aria-hidden="true"></button>
+    </form>
+
+    {#if draft.from}
+      <p class="mt-3 text-xs text-muted-foreground">
+        The command and every other setting are copied from <code class="font-mono">{draft.from}</code>, with the model file
+        swapped. To change more, edit the config file afterwards.
+      </p>
+    {/if}
+
+    {#if problem}
+      <p class="mt-3 text-sm text-destructive">{problem}</p>
+    {/if}
+
+    {#if draft.block && !error && !capacityProblem}
+      <p class="mt-3 text-xs text-muted-foreground">
+        This is added to <code class="font-mono">{draft.source}</code>:
+      </p>
+      <pre
+        class="mt-1 overflow-x-auto rounded-md border bg-background p-3 font-mono text-xs {pending ? 'opacity-60' : ''}"
+        aria-label="The block that will be added">{draft.block}</pre>
+    {/if}
+
+    <div class="mt-3 flex items-center gap-2">
+      <Button size="sm" disabled={!canSave} onclick={save}>{saving ? "Adding…" : "Add model"}</Button>
+      <Button variant="ghost" size="sm" onclick={onclose} disabled={saving}>Cancel</Button>
+    </div>
+  {/if}
+</div>
