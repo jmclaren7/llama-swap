@@ -88,6 +88,30 @@ Files: `internal/configedit/addmodel.go`, `internal/configedit/addmodel_test.go`
 `docs/kb/guides/operations/downloading-models.md`,
 `docs/kb/guides/configuration/editing-aliases.md`.
 
+### Model badges from the GGUF file and the cmd
+
+The model list, a model's page and the Downloads page show what a model is
+and how it runs without loading it. `internal/gguf` reads a GGUF file's
+metadata header; `internal/modelinfo` turns it and the model's `cmd` into
+features (MoE, MTP head and MTP on, n-gram table and where `--lazy-mode`
+keeps it, backend, slots, KV cache type), the capabilities the cmd turns on
+(vision, embeddings, reranker) and the context size. `/api/events` carries
+them as `info` on each model, `/api/downloads` as `info` on each file. The
+UI merges them with what the running server reported. Context sizes that are
+round in binary units are shown that way (65536 as 64K, not 66K).
+
+Rationale: capabilities used to appear only after a model was loaded, and
+were gone after a restart unless `store.path` was set.
+
+Files: `internal/gguf/`, `internal/modelinfo/`, `internal/modeldl/hub.go`
+(`Quant`), `internal/server/apigroup.go`, `internal/server/downloads.go`,
+`internal/server/server.go`, `ui/src/lib/capabilities.ts`,
+`ui/src/lib/modelClasses.ts`, `ui/src/lib/types.ts`,
+`ui/src/components/model/ModelBadges.svelte`,
+`ui/src/components/model/ModelDetailsTab.svelte`,
+`ui/src/routes/ModelsDash.svelte`, `ui/src/routes/ModelDetail.svelte`,
+`ui/src/routes/Downloads.svelte`, `docs/kb/guides/operations/model-badges.md`.
+
 ### Keep discovered capabilities when a model's port changes
 
 `capcompat.LocalKey` no longer hashes the port a `${PORT}` macro was filled

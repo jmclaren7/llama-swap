@@ -1,0 +1,211 @@
+// Package modelinfo works out what a model is and how it is run without
+// starting it: from the metadata of its GGUF file and from the arguments in
+// its cmd. It also holds the catalog of llama-server options the config
+// editor may set.
+package modelinfo
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/mostlygeek/llama-swap/internal/gguf"
+	"github.com/mostlygeek/llama-swap/internal/modeldl"
+)
+
+// Feature keys. The UI styles badges by key.
+const (
+	FeatureMoE     = "moe"
+	FeatureMTP     = "mtp"
+	FeatureNgram   = "ngram"
+	FeatureSpec    = "spec"
+	FeatureDraft   = "draft"
+	FeatureBackend = "backend"
+	FeatureSlots   = "slots"
+	FeatureKV      = "kv"
+	FeatureLoRA    = "lora"
+	FeatureCPUMoE  = "cpu_moe"
+)
+
+// File kinds.
+const (
+	KindModel     = "model"
+	KindProjector = "projector"
+	KindEmbedding = "embedding"
+)
+
+// Feature is one thing about a model that changes how it works.
+type Feature struct {
+	Key    string `json:"key"`
+	Label  string `json:"label"`
+	Detail string `json:"detail,omitempty"`
+	// Off marks something the file can do that the cmd leaves unused.
+	Off bool `json:"off,omitempty"`
+}
+
+// File is what a GGUF file says about itself.
+type File struct {
+	Kind         string `json:"kind"`
+	Architecture string `json:"architecture,omitempty"`
+	Name         string `json:"name,omitempty"`
+	SizeLabel    string `json:"size_label,omitempty"`
+	Quant        string `json:"quant,omitempty"`
+	// TrainContext is the context length the model was trained with, not
+	// the one it is loaded with.
+	TrainContext int `json:"train_context,omitempty"`
+	// Experts and ExpertsUsed are set for a mixture-of-experts model.
+	Experts     int `json:"experts,omitempty"`
+	ExpertsUsed int `json:"experts_used,omitempty"`
+	// MTPHead reports a multi-token prediction head, which lets the model
+	// draft its own next tokens.
+	MTPHead bool `json:"mtp_head,omitempty"`
+	// NgramSize is set when the model has a per-layer n-gram embedding
+	// table, the large tensor --lazy-mode can leave on disk.
+	NgramSize int       `json:"ngram_size,omitempty"`
+	Features  []Feature `json:"features,omitempty"`
+}
+
+// fileTypes maps general.file_type to llama.cpp's name for it. It is the
+// fallback for a file whose name carries no quantization label.
+var fileTypes = map[uint64]string{
+	0: "F32", 1: "F16", 2: "Q4_0", 3: "Q4_1", 7: "Q8_0", 8: "Q5_0", 9: "Q5_1",
+	10: "Q2_K", 11: "Q3_K_S", 12: "Q3_K_M", 13: "Q3_K_L", 14: "Q4_K_S",
+	15: "Q4_K_M", 16: "Q5_K_S", 17: "Q5_K_M", 18: "Q6_K", 19: "IQ2_XXS",
+	20: "IQ2_XS", 21: "Q2_K_S", 22: "IQ3_XS", 23: "IQ3_XXS", 24: "IQ1_S",
+	25: "IQ4_NL", 26: "IQ3_S", 27: "IQ3_M", 28: "IQ2_S", 29: "IQ2_M",
+	30: "IQ4_XS", 31: "IQ1_M", 32: "BF16", 36: "TQ1_0", 37: "TQ2_0",
+}
+
+// FromMetadata describes a file from its GGUF metadata. names are the names
+// the file goes by, the preferred one first: a name usually states the
+// quantization more exactly than the metadata does.
+func FromMetadata(md gguf.Metadata, names ...string) File {
+	arch := md.String("general.architecture")
+	f := File{
+		Kind:         KindModel,
+		Architecture: arch,
+		Name:         md.String("general.name"),
+		SizeLabel:    md.String("general.size_label"),
+	}
+	for _, name := range names {
+		if f.Quant = strings.ToUpper(modeldl.Quant(name)); f.Quant != "" {
+			break
+		}
+	}
+	if f.Quant == "" {
+		if ft, ok := md.Uint("general.file_type"); ok {
+			f.Quant = fileTypes[ft]
+		}
+	}
+	uintOf := func(suffix string) int {
+		n, _ := md.Uint(arch + "." + suffix)
+		if n > 1<<40 {
+			return 0
+		}
+		return int(n)
+	}
+	f.TrainContext = uintOf("context_length")
+
+	switch {
+	case md.String("general.type") == "mmproj" || md.String("general.type") == "projector" || arch == "clip":
+		f.Kind = KindProjector
+		return f
+	case md.Has(arch + ".pooling_type"):
+		f.Kind = KindEmbedding
+	}
+
+	if n := uintOf("expert_count"); n > 1 {
+		f.Experts, f.ExpertsUsed = n, uintOf("expert_used_count")
+		detail := fmt.Sprintf("Mixture of experts: %d experts", f.Experts)
+		if f.ExpertsUsed > 0 {
+			detail += fmt.Sprintf(", %d used per token", f.ExpertsUsed)
+		}
+		f.Features = append(f.Features, Feature{Key: FeatureMoE, Label: "MoE", Detail: detail})
+	}
+	if uintOf("nextn_predict_layers") > 0 {
+		f.MTPHead = true
+		f.Features = append(f.Features, Feature{
+			Key: FeatureMTP, Label: "MTP head",
+			Detail: "Has a multi-token prediction head: the model can draft its own next tokens, with no second model",
+		})
+	}
+	if n := uintOf("ple.ngram_size"); n > 0 {
+		f.NgramSize = n
+		f.Features = append(f.Features, Feature{
+			Key: FeatureNgram, Label: "N-gram table",
+			Detail: fmt.Sprintf("Has a per-layer %d-gram embedding table, which can stay in RAM or be read from disk on demand", n),
+		})
+	}
+	return f
+}
+
+// Files reads and remembers file metadata. A file is read again only when
+// its size or modification time changes.
+type Files struct {
+	mu      sync.Mutex
+	entries map[string]fileEntry
+}
+
+type fileEntry struct {
+	size    int64
+	modTime time.Time
+	file    File
+	ok      bool
+}
+
+// NewFiles returns an empty cache.
+func NewFiles() *Files {
+	return &Files{entries: make(map[string]fileEntry)}
+}
+
+// Read describes the GGUF file at path. It reports false for a file that is
+// missing, is not a GGUF, or cannot be read; that answer is remembered too.
+// A nil cache reads the file every time.
+func (c *Files) Read(path string) (File, bool) {
+	if !strings.HasSuffix(strings.ToLower(path), ".gguf") {
+		return File{}, false
+	}
+	st, err := os.Stat(path)
+	if err != nil || st.IsDir() {
+		return File{}, false
+	}
+	if c == nil {
+		return readFile(path)
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if e, found := c.entries[path]; found && e.size == st.Size() && e.modTime.Equal(st.ModTime()) {
+		return e.file, e.ok
+	}
+	e := fileEntry{size: st.Size(), modTime: st.ModTime()}
+	e.file, e.ok = readFile(path)
+	c.entries[path] = e
+	return e.file, e.ok
+}
+
+func readFile(path string) (File, bool) {
+	md, err := gguf.ReadFile(path)
+	if err != nil {
+		return File{}, false
+	}
+	// A link named after the model's ID points at the file's own name, and
+	// in a Hugging Face cache that is a link again, to a blob named by its
+	// hash. Each name on the way is a candidate.
+	names := []string{path}
+	for at := path; len(names) < 8; {
+		target, err := os.Readlink(at)
+		if err != nil {
+			break
+		}
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(filepath.Dir(at), target)
+		}
+		names = append(names, target)
+		at = target
+	}
+	return FromMetadata(md, names...), true
+}

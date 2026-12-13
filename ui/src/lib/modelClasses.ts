@@ -1,4 +1,5 @@
 import type { Model } from "./types";
+import { knownCapabilities } from "./capabilities";
 
 /**
  * The class a model belongs to on the Models list, derived from /v1/models
@@ -35,7 +36,7 @@ export const modelClassLabels: Record<ModelClass, string> = {
   decisions: "Decisions",
 };
 
-type Classifiable = Pick<Model, "capabilities" | "modalities">;
+type Classifiable = Pick<Model, "capabilities" | "modalities" | "info">;
 
 /**
  * Maps one model onto its class. Checks run most-specific first because
@@ -51,9 +52,9 @@ type Classifiable = Pick<Model, "capabilities" | "modalities">;
  *   which must not make it look like a chat model.
  */
 export function classifyModel(model: Classifiable): ModelClass {
-  // Record cast, matching matchesCapabilities: the embeddings key arrives
-  // from /v1/models at runtime but is not declared on ModelCapabilities here.
-  const caps = (model.capabilities ?? {}) as Record<string, boolean>;
+  // knownCapabilities adds what the cmd turns on, so an embedding or rerank
+  // model is in its section before it was ever loaded.
+  const caps = knownCapabilities(model);
   if (model.modalities?.out?.includes("decisions")) return "decisions";
   if (caps.reranker) return "rerank";
   // A config can declare out: [image] with no input modalities, which derives
