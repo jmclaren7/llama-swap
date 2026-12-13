@@ -62,6 +62,7 @@ type sourceFile struct {
 	path   string
 	lines  []string
 	crlf   bool
+	root   *yaml.Node
 	models *yaml.Node
 }
 
@@ -287,7 +288,8 @@ func parseFile(path string, data []byte) (*sourceFile, error) {
 	if doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
 		return f, nil
 	}
-	if _, models := mappingValue(doc.Content[0], "models"); models != nil && models.Kind == yaml.MappingNode {
+	f.root = doc.Content[0]
+	if _, models := mappingValue(f.root, "models"); models != nil && models.Kind == yaml.MappingNode {
 		f.models = models
 	}
 	return f, nil

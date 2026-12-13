@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   absolutePath,
+  addModel,
+  canAddFile,
+  capacityHint,
   deleteFile,
+  draftModel,
   DownloadError,
   formatBytes,
   groupStatus,
@@ -11,6 +15,7 @@ import {
   startDownload,
   type DownloadJob,
   type DownloadsStatus,
+  type LocalFile,
   type RepoGroup,
 } from "./downloadsApi";
 
@@ -137,5 +142,50 @@ describe("download requests", () => {
     expect(failure).toBeInstanceOf(DownloadError);
     expect(failure.status).toBe(507);
     expect(failure.message).toContain("not enough disk space");
+  });
+});
+
+describe("adding a file as a model", () => {
+  function file(path: string, over: Partial<LocalFile> = {}): LocalFile {
+    return { path, size: 1, modified: "2026-01-01T00:00:00Z", used_by: [], ...over };
+  }
+
+  it("offers finished, unused model files by their first part", () => {
+    expect(canAddFile(file("model-Q8_0.gguf"))).toBe(true);
+    expect(canAddFile(file("sub/Model-00001-of-00002.GGUF"))).toBe(true);
+    expect(canAddFile(file("model-00002-of-00002.gguf"))).toBe(false);
+    expect(canAddFile(file("model.gguf", { used_by: ["a"] }))).toBe(false);
+    expect(canAddFile(file("model.gguf.part", { partial: true }))).toBe(false);
+    expect(canAddFile(file("model.gguf", { busy: true }))).toBe(false);
+    expect(canAddFile(file("mmproj-F16.gguf"))).toBe(false);
+    expect(canAddFile(file("README.md"))).toBe(false);
+  });
+
+  it("says where a capacity value came from", () => {
+    const estimated = { pool: "gtt", value: 63400, copied: 52500, estimate: 63400 };
+    expect(capacityHint(estimated, 63400, "q6")).toContain("Estimated: q6 declares 52500");
+    expect(capacityHint(estimated, 52500, "q6")).toContain("Copied from q6");
+    expect(capacityHint(estimated, 70000, "q6")).toBe("The estimate was 63400; q6 declares 52500.");
+    expect(capacityHint({ pool: "gtt", value: 500, copied: 500 }, 600, "q6")).toBe("q6 declares 500.");
+  });
+
+  it("drafts and adds with the same body", async () => {
+    const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(new Response(JSON.stringify({ id: "new" }), { status: 200 })));
+    vi.stubGlobal("fetch", fetchMock);
+    const request = { file: "model.gguf", from: "old", id: "new", capacities: { gtt: 5 } };
+
+    expect((await draftModel(request)).id).toBe("new");
+    await addModel(request);
+    expect(fetchMock.mock.calls.map((call) => call[0])).toEqual(["/api/config/models/draft", "/api/config/models"]);
+    for (const [, init] of fetchMock.mock.calls) {
+      expect(init.method).toBe("POST");
+      expect(JSON.parse(init.body)).toEqual(request);
+    }
+  });
+
+  it("surfaces why a model was refused", async () => {
+    const body = JSON.stringify({ error: { message: 'model ID in use: "new" is already a model' } });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(body, { status: 409 })));
+    await expect(addModel({ file: "model.gguf" })).rejects.toThrow("already a model");
   });
 });

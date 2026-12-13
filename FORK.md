@@ -4,7 +4,8 @@ This is a personal fork of llama-swap that tracks upstream closely and adds a
 small set of dashboard features for running a single home-lab instance: editing
 model aliases from the web UI, a Network page showing which URLs (LAN and
 Tailscale) clients can use to reach the server, and a Downloads page that
-fetches model files from Hugging Face. Everything else follows
+fetches model files from Hugging Face and adds them to the config. Everything
+else follows
 upstream; the fork is rebased onto upstream's `main` regularly, and each fork
 change is kept as one commit on top of it.
 
@@ -54,8 +55,7 @@ Opt-in `-models-dir <directory>` flag that lets `/api/downloads` and a
 Downloads page list a Hugging Face repo's GGUF files, download them into that
 directory (queue, progress, resume, checksum check against the listed commit),
 list the files there with the models that use each one, and delete them.
-Without the flag the feature is off. A download does not add a model to the
-configuration.
+Without the flag the feature is off.
 
 Rationale: fetch a model without a shell on the host.
 
@@ -65,6 +65,28 @@ Files: `internal/modeldl/`, `internal/server/downloads.go`,
 `ui/src/components/AppSidebar.svelte`, `ui/src/lib/downloadsApi.ts`,
 `ui/src/lib/downloadsApi.test.ts`, `ui/src/routes/Downloads.svelte`,
 `docs/kb/guides/operations/downloading-models.md`.
+
+### Add a downloaded file to the config as a model
+
+With both `-edit-config` and `-models-dir`, `POST /api/config/models` (and
+`/draft`, which only previews) and an "Add to config" panel on the Downloads
+page add a model for a downloaded GGUF. The new block is a copy of an existing
+model's block, written directly below it, with the cmd's `-m` value swapped,
+`aliases` dropped, `name`/`description` replaced and `capacities` set to an
+estimate marked as not measured. No free-form cmd is accepted, so the API
+cannot make llama-swap run a command the config does not already run.
+
+Rationale: serve a downloaded model without a shell on the host.
+
+Files: `internal/configedit/addmodel.go`, `internal/configedit/addmodel_test.go`,
+`internal/configedit/configedit.go`, `internal/modeldl/hub.go`,
+`internal/server/addmodel.go`, `internal/server/addmodel_test.go`,
+`internal/server/downloads.go`, `internal/server/server.go`,
+`internal/server/route_table_test.go`, `ui/src/lib/downloadsApi.ts`,
+`ui/src/lib/downloadsApi.test.ts`, `ui/src/routes/Downloads.svelte`,
+`ui/src/components/downloads/AddModelPanel.svelte`,
+`docs/kb/guides/operations/downloading-models.md`,
+`docs/kb/guides/configuration/editing-aliases.md`.
 
 ### Fork documentation
 

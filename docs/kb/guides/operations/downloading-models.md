@@ -1,9 +1,9 @@
 ---
 title: Downloading models from the web UI and API
-summary: Turn on -models-dir to fetch GGUF files from Hugging Face onto the server with progress, resume and checksum checks, and to list and delete the files there.
+summary: Turn on -models-dir to fetch GGUF files from Hugging Face with progress, resume and checksum checks, list and delete them, and add a downloaded file to the config as a model.
 category: guides
-tags: [download, huggingface, gguf, models-dir, web-ui, api, disk]
-updated: 2026-12-12
+tags: [download, huggingface, gguf, models-dir, edit-config, add-model, web-ui, api, disk]
+updated: 2026-12-13
 ---
 
 # Downloading models from the web UI and API
@@ -39,19 +39,73 @@ $ curl -X DELETE http://localhost:8080/api/downloads/files/Qwen3-0.6B-Q4_K_M.ggu
 `POST` also takes `revision` (a branch, tag or commit) and `subdir`, a folder
 inside the models directory.
 
-## A download does not add a model
+## Adding a downloaded file as a model
 
-The file lands in the directory and nothing else changes. It is served once a
-model in the config names it:
+A download alone changes nothing in the config: the file is served once a
+model names it in its `cmd`. With `-edit-config` as well, the Downloads page
+shows **Add to config** next to each finished GGUF file that no model uses.
 
-```yaml
-models:
-  qwen3-0.6b:
-    cmd: llama-server --port ${PORT} -m /srv/models/Qwen3-0.6B-Q4_K_M.gguf
+```bash
+llama-swap -config config.yaml -watch-config -edit-config -models-dir /srv/models
 ```
 
-The Downloads page copies a file's full path, and shows which models use each
-file by looking for that path in their `cmd`.
+The new model is a copy of one you already have. Pick it under **Copy
+settings from**; the model whose file name starts most like the new one is
+suggested, which finds another quant of the same model. Given this model:
+
+```yaml
+macros:
+  models: /srv/models
+models:
+  "qwen3-q4":
+    name: "Qwen3 (Q4)"
+    aliases: [qwen]
+    cmd: |
+      llama-server --port ${PORT}
+      -m ${models}/Qwen3-0.6B-Q4_K_M.gguf
+      --ctx-size 32768
+    ttl: 600
+```
+
+adding `Qwen3-0.6B-Q8_0.gguf` writes this directly below it, in the same file:
+
+```yaml
+  "qwen3-0.6b-q8_0":
+    name: "Qwen3-0.6B-Q8_0"
+    description: "Added from the web UI on 2026-12-13 with the settings of qwen3-q4."
+    cmd: |
+      llama-server --port ${PORT}
+      -m ${models}/Qwen3-0.6B-Q8_0.gguf
+      --ctx-size 32768
+    ttl: 600
+```
+
+- **Copied as written:** the `cmd` with its macros and arguments, and every
+  other key, comments included.
+- **Swapped:** the value of the cmd's `-m` or `--model` argument.
+- **Not copied:** `aliases`, `name` and `description`. The page lets you set
+  the ID, name and description; the rest of the config is left as it is.
+- **`capacities`:** the copied numbers belong to another file. With one pool,
+  the page suggests the copied value moved by the difference in file size (in
+  MiB, rounded up to the next 100), and you can type another. The line is
+  marked `not measured` in the config. Load the model once and compare what it
+  takes with what is declared.
+
+The page shows the exact text before you save, and the whole config is loaded
+with it before anything is written. A model added this way can only run a
+command the config already runs, with a different file from the models
+directory. Anything else is an edit to the config file.
+
+Over the API, `POST /api/config/models/draft` returns the same draft without
+writing, and `POST /api/config/models` writes it:
+
+```console
+$ curl -X POST http://localhost:8080/api/config/models \
+    -d '{"file":"Qwen3-0.6B-Q8_0.gguf","from":"qwen3-q4","id":"qwen3-q8"}'
+```
+
+Only `file` is required. `from`, `id`, `name`, `description` and `capacities`
+(`{"pool": 1234}`) take the suggested values when left out.
 
 ## How a download behaves
 
@@ -85,6 +139,14 @@ file by looking for that path in their `cmd`.
   what queued downloads still need.
 - **A deleted file frees no space:** it was a symlink. llama-swap removes the
   link and leaves what it points at.
+- **No "Add to config" button:** llama-swap runs without `-edit-config`, the
+  file is unfinished or already used by a model, or it is a later part of a
+  split GGUF or a vision projector.
+- **"No model in the configuration can be copied":** a model can be copied
+  when it is written as a block of keys under its ID and its `cmd` has a `-m`
+  or `--model` argument without quotes. Write the first model by hand.
+- **"rename the file":** its name has a space or another character that is
+  not safe inside a `cmd`.
 - **Anyone who can reach the API can download and delete.** `-models-dir`
   adds no permission of its own; protect the server with `apiKeys` or `auth`.
 - **Only the models directory is touched.** Paths that leave it and hidden

@@ -321,6 +321,21 @@ func splitSiblings(name string) []string {
 	return parts
 }
 
+// Parts returns every part of the split GGUF that name is a part of, or
+// name alone when it is not one.
+func Parts(name string) []string {
+	if parts := splitSiblings(name); parts != nil {
+		return parts
+	}
+	return []string{name}
+}
+
+// Stem returns a model file's base name without .gguf and without the part
+// number of a split GGUF.
+func Stem(name string) string {
+	return strings.TrimSuffix(path.Base(splitPattern.ReplaceAllString(filepath.ToSlash(name), ".gguf")), ".gguf")
+}
+
 // FirstPart returns the first part of the split GGUF that name is a part of,
 // or name itself when it is not one.
 func FirstPart(name string) string {

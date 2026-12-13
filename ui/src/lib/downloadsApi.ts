@@ -43,6 +43,8 @@ export interface DownloadsStatus {
   dir?: string;
   free_bytes?: number;
   has_token: boolean;
+  /** A listed file can be added to the configuration as a model. */
+  can_add?: boolean;
   jobs: DownloadJob[];
   files: LocalFile[];
 }
@@ -203,4 +205,90 @@ export function absolutePath(dir: string, path: string): string {
   const separator = windows ? "\\" : "/";
   const base = dir.endsWith(separator) ? dir.slice(0, -1) : dir;
   return base + separator + (windows ? path.replaceAll("/", "\\") : path);
+}
+
+export interface DraftCapacity {
+  pool: string;
+  value: number;
+  /** What the copied model declares. */
+  copied: number;
+  /** The copied value moved by the difference in file size, when that could be worked out. */
+  estimate?: number;
+}
+
+export interface ModelTemplate {
+  id: string;
+  name?: string;
+}
+
+/** A model the server would add for a file, with the text it would write. */
+export interface ModelDraft {
+  file: string;
+  size: number;
+  from: string;
+  id: string;
+  name: string;
+  description: string;
+  capacities: DraftCapacity[];
+  templates: ModelTemplate[];
+  source?: string;
+  block?: string;
+  /** Why the draft cannot be saved as it is. */
+  problem?: string;
+}
+
+/** Fields left out take the values the server suggests. */
+export interface AddModelRequest {
+  file: string;
+  from?: string;
+  id?: string;
+  name?: string;
+  description?: string;
+  capacities?: Record<string, number>;
+}
+
+async function postModel(path: string, request: AddModelRequest, signal?: AbortSignal): Promise<ModelDraft> {
+  const response = await check(
+    await apiFetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(request),
+      signal,
+    }),
+  );
+  return (await response.json()) as ModelDraft;
+}
+
+/** Works out the model without writing it. */
+export function draftModel(request: AddModelRequest, signal?: AbortSignal): Promise<ModelDraft> {
+  return postModel("/api/config/models/draft", request, signal);
+}
+
+export function addModel(request: AddModelRequest): Promise<ModelDraft> {
+  return postModel("/api/config/models", request);
+}
+
+const splitPart = /-(\d{5})-of-(\d{5})\.gguf$/i;
+
+/**
+ * Whether a listed file can become a model: a finished GGUF that no model
+ * uses, by its first part when it is split. Vision projectors are loaded
+ * beside a model, not as one.
+ */
+export function canAddFile(file: LocalFile): boolean {
+  const name = file.path.slice(file.path.lastIndexOf("/") + 1).toLowerCase();
+  if (file.partial || file.busy || file.used_by.length > 0 || !name.endsWith(".gguf")) return false;
+  if (name.includes("mmproj")) return false;
+  const part = splitPart.exec(name);
+  return part === null || Number(part[1]) === 1;
+}
+
+/** How a capacity value came about, for the line under its field. */
+export function capacityHint(capacity: DraftCapacity, value: number, from: string): string {
+  if (capacity.estimate !== undefined && value === capacity.estimate) {
+    return `Estimated: ${from} declares ${capacity.copied}, moved by the difference in file size. Not measured.`;
+  }
+  if (value === capacity.copied) return `Copied from ${from}. Not measured for this file.`;
+  if (capacity.estimate !== undefined) return `The estimate was ${capacity.estimate}; ${from} declares ${capacity.copied}.`;
+  return `${from} declares ${capacity.copied}.`;
 }
