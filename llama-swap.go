@@ -25,6 +25,7 @@ import (
 	"github.com/mostlygeek/llama-swap/internal/hw"
 	"github.com/mostlygeek/llama-swap/internal/logmon"
 	"github.com/mostlygeek/llama-swap/internal/mcptools/sourcecode"
+	"github.com/mostlygeek/llama-swap/internal/modeldl"
 	"github.com/mostlygeek/llama-swap/internal/netinfo"
 	"github.com/mostlygeek/llama-swap/internal/perf"
 	"github.com/mostlygeek/llama-swap/internal/perf/monitor"
@@ -167,6 +168,7 @@ func main() {
 	flagVersion := flag.Bool("version", false, "show version and exit")
 	flagWatchConfig := flag.Bool("watch-config", false, "reload config on file change")
 	flagEditConfig := flag.Bool("edit-config", false, "let the API and web UI change the config files")
+	flagModelsDir := flag.String("models-dir", "", "directory the API and web UI may download model files into, and delete them from")
 	flagValidate := flag.Bool("validate", false, "validate the config file and exit (without starting the server)")
 	flag.Parse()
 
@@ -312,6 +314,21 @@ func main() {
 	netReporter := netinfo.New(listenAddr, useTLS)
 	initialSrv.SetNetInfo(netReporter)
 
+	// Downloads outlive config reloads, like the listener they are served on.
+	var downloads *modeldl.Manager
+	if *flagModelsDir != "" {
+		downloads, err = modeldl.New(*flagModelsDir, modeldl.NewHub())
+		if err != nil {
+			slog.Error("invalid -models-dir", "error", err)
+			initialStore.Close()
+			os.Exit(1)
+		}
+		downloads.Logf = proxyLog.Infof
+		defer downloads.Close()
+		initialSrv.SetDownloads(downloads)
+		proxyLog.Infof("model downloads go to %s", downloads.Dir())
+	}
+
 	var configEditor *configedit.Editor
 	if *flagEditConfig {
 		configEditor = &configedit.Editor{ConfigPath: *flagConfig, ConfigDir: *flagConfigDir, Watching: *flagWatchConfig}
@@ -429,6 +446,9 @@ func main() {
 		}
 
 		newSrv.SetNetInfo(netReporter)
+		if downloads != nil {
+			newSrv.SetDownloads(downloads)
+		}
 		if configEditor != nil {
 			newSrv.SetConfigEditor(configEditor)
 		}
