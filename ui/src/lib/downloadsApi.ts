@@ -1,4 +1,5 @@
 import { apiFetch } from "./uiAuth";
+import type { ModelFileInfo } from "./types";
 
 export type JobState = "queued" | "downloading" | "verifying" | "done" | "failed" | "cancelled";
 
@@ -35,6 +36,8 @@ export interface LocalFile {
   link?: boolean;
   busy?: boolean;
   used_by: string[];
+  /** What a finished GGUF file says about itself; on the first part of a split one. */
+  info?: ModelFileInfo;
 }
 
 export interface DownloadsStatus {

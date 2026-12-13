@@ -13,6 +13,8 @@
   import ActivityView from "../components/ActivityView.svelte";
   import ModelLogsTab from "../components/model/ModelLogsTab.svelte";
   import ModelDetailsTab from "../components/model/ModelDetailsTab.svelte";
+  import ModelBadges from "../components/model/ModelBadges.svelte";
+  import { listCapabilityBadges } from "../lib/capabilities";
   import { modelServerPath } from "../lib/modelUtils";
   import { formatAbsoluteTime, formatUptime } from "../lib/format";
 
@@ -115,6 +117,7 @@
         {#if model.description}
           <p class="text-muted-foreground text-sm"><em>{model.description}</em></p>
         {/if}
+        <ModelBadges badges={listCapabilityBadges(model, { all: true })} />
         {#if message}
           <p class="text-muted-foreground text-xs break-words">{message}</p>
         {/if}

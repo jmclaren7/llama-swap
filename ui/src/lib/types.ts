@@ -23,6 +23,43 @@ export interface ModelModalities {
   out: string[];
 }
 
+// One thing about a model that changes how it works, such as MTP or an
+// n-gram table read from disk. `off` marks something the file can do that the
+// cmd leaves unused.
+export interface ModelFeature {
+  key: string;
+  label: string;
+  detail?: string;
+  off?: boolean;
+}
+
+// What a GGUF file says about itself.
+export interface ModelFileInfo {
+  kind: "model" | "projector" | "embedding";
+  architecture?: string;
+  name?: string;
+  size_label?: string;
+  quant?: string;
+  train_context?: number;
+  experts?: number;
+  experts_used?: number;
+  mtp_head?: boolean;
+  ngram_size?: number;
+  features?: ModelFeature[];
+}
+
+// What a model's file and cmd say about it, known without loading it.
+export interface ModelInfo {
+  path?: string;
+  file?: ModelFileInfo;
+  context?: number;
+  // capabilities the cmd turns on: expected, not confirmed by the server
+  capabilities?: string[];
+  features?: ModelFeature[];
+  // llama-server options the cmd sets, by option key
+  options?: Record<string, string>;
+}
+
 export interface Model {
   id: string;
   state: ModelStatus;
@@ -35,6 +72,11 @@ export interface Model {
   capabilities?: ModelCapabilities;
   modalities?: ModelModalities;
   context_length?: number;
+  info?: ModelInfo;
+  // seconds of idle time before the model is unloaded; absent for never
+  ttl?: number;
+  // what the model takes from each capacity pool
+  capacities?: Record<string, number>;
   // when the model last became ready (RFC 3339); only set while ready
   readySince?: string;
   // how long the model had been ready when the server sent this (ms)

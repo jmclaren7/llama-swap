@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/mostlygeek/llama-swap/internal/modeldl"
+	"github.com/mostlygeek/llama-swap/internal/modelinfo"
 	"github.com/mostlygeek/llama-swap/internal/swaputil"
 )
 
@@ -24,6 +25,9 @@ type apiLocalFile struct {
 	modeldl.LocalFile
 	// UsedBy lists the models whose cmd names this file.
 	UsedBy []string `json:"used_by"`
+	// Info is what a finished GGUF file says about itself. A split GGUF
+	// carries it on its first part.
+	Info *modelinfo.File `json:"info,omitempty"`
 }
 
 type apiDownloads struct {
@@ -101,7 +105,13 @@ func (s *Server) handleAPIDownloads(w http.ResponseWriter, r *http.Request) {
 		out.FreeBytes = &free
 	}
 	for _, f := range files {
-		out.Files = append(out.Files, apiLocalFile{LocalFile: f, UsedBy: s.modelsUsing(m, f.Path)})
+		file := apiLocalFile{LocalFile: f, UsedBy: s.modelsUsing(m, f.Path)}
+		if !f.Partial && !f.Busy && modeldl.FirstPart(f.Path) == f.Path {
+			if info, ok := s.modelFiles.Read(m.Abs(f.Path)); ok {
+				file.Info = &info
+			}
+		}
+		out.Files = append(out.Files, file)
 	}
 	writeJSON(w, out)
 }

@@ -1,5 +1,13 @@
 import { describe, it, expect } from "vitest";
-import { formatContextLength, listCapabilityBadges, capabilityLabels, capabilityBadgeClass } from "./capabilities";
+import {
+  badgeClass,
+  capabilityBadgeClass,
+  capabilityLabels,
+  fileBadges,
+  formatContextLength,
+  knownCapabilities,
+  listCapabilityBadges,
+} from "./capabilities";
 import type { Model } from "./types";
 
 describe("formatContextLength", () => {
@@ -21,8 +29,18 @@ describe("formatContextLength", () => {
   });
 
   it("rounds non-round thousands to the nearest K", () => {
-    expect(formatContextLength(32768)).toBe("33K");
-    expect(formatContextLength(131072)).toBe("131K");
+    expect(formatContextLength(32500)).toBe("33K");
+    expect(formatContextLength(130999)).toBe("131K");
+  });
+
+  it("shows sizes set in binary units the way they were set", () => {
+    expect(formatContextLength(8192)).toBe("8K");
+    expect(formatContextLength(32768)).toBe("32K");
+    expect(formatContextLength(65536)).toBe("64K");
+    expect(formatContextLength(131072)).toBe("128K");
+    expect(formatContextLength(262144)).toBe("256K");
+    expect(formatContextLength(1048576)).toBe("1M");
+    expect(formatContextLength(128000)).toBe("128K");
   });
 
   it("formats whole millions with an M suffix", () => {
@@ -32,7 +50,7 @@ describe("formatContextLength", () => {
 
   it("formats fractional millions with one decimal", () => {
     expect(formatContextLength(1_500_000)).toBe("1.5M");
-    expect(formatContextLength(1_048_576)).toBe("1.0M");
+    expect(formatContextLength(1_050_000)).toBe("1.1M");
   });
 });
 
@@ -145,5 +163,81 @@ describe("listCapabilityBadges", () => {
       { key: "context", label: "16K" },
     ]);
     expect(capabilityBadgeClass.decisions).toBeTruthy();
+  });
+});
+
+describe("badges from the model's file and cmd", () => {
+  const qwen4: Pick<Model, "capabilities" | "context_length" | "info"> = {
+    info: {
+      path: "/models/Qwen4-35B-A3B-UD-Q6_K.gguf",
+      context: 65536,
+      capabilities: ["vision"],
+      features: [
+        { key: "backend", label: "ROCm" },
+        { key: "moe", label: "MoE", detail: "Mixture of experts: 256 experts" },
+        { key: "mtp", label: "MTP", off: true, detail: "The file has a head" },
+        { key: "ngram", label: "N-gram on SSD" },
+      ],
+    },
+  };
+
+  it("shows what the cmd turns on before the server has reported anything", () => {
+    const badges = listCapabilityBadges(qwen4);
+    expect(badges.map((b) => b.label)).toEqual(["Vision", "ROCm", "MoE", "N-gram on SSD", "64K"]);
+    expect(badges[0].title).toContain("confirms it when the model is loaded");
+    expect(badges[2].title).toBe("Mixture of experts: 256 experts");
+    expect(badges[4].title).toContain("--ctx-size");
+  });
+
+  it("prefers what the server reported", () => {
+    const badges = listCapabilityBadges({ ...qwen4, capabilities: { vision: true }, context_length: 32768 });
+    expect(badges[0]).toEqual({ key: "vision", label: "Vision" });
+    expect(badges[badges.length - 1]).toEqual({ key: "context", label: "32K" });
+  });
+
+  it("adds unused features, muted, only when asked for all", () => {
+    const badges = listCapabilityBadges(qwen4, { all: true });
+    const mtp = badges.find((b) => b.key === "mtp");
+    expect(mtp).toMatchObject({ label: "MTP off", muted: true });
+    expect(badgeClass(mtp!)).toContain("border-dashed");
+    expect(badgeClass(badges.find((b) => b.key === "moe")!)).toBe(capabilityBadgeClass.moe);
+  });
+
+  it("merges reported and expected capabilities", () => {
+    expect(knownCapabilities({ capabilities: { function_calling: true, vision: false }, info: { capabilities: ["embeddings"] } })).toEqual({
+      function_calling: true,
+      embeddings: true,
+    });
+    expect(knownCapabilities({})).toEqual({});
+  });
+
+  it("has a color for every feature key the server sends", () => {
+    for (const key of ["moe", "cpu_moe", "mtp", "ngram", "spec", "draft", "backend", "slots", "kv", "lora"]) {
+      expect(capabilityBadgeClass[key], key).toBeTruthy();
+    }
+  });
+});
+
+describe("fileBadges", () => {
+  it("describes a model file", () => {
+    const badges = fileBadges({
+      kind: "model",
+      size_label: "35B-A3B",
+      quant: "UD-Q6_K_XL",
+      train_context: 1048576,
+      features: [
+        { key: "moe", label: "MoE" },
+        { key: "mtp", label: "MTP head" },
+        { key: "ngram", label: "N-gram table" },
+      ],
+    });
+    expect(badges.map((b) => b.label)).toEqual(["35B-A3B", "UD-Q6_K_XL", "MoE", "MTP head", "N-gram table", "1M"]);
+    expect(new Set(badges.map((b) => b.key)).size).toBe(badges.length);
+  });
+
+  it("names projectors and embedding models", () => {
+    expect(fileBadges({ kind: "projector" })[0].label).toBe("Vision projector");
+    expect(fileBadges({ kind: "embedding", quant: "F16" }).map((b) => b.label)).toEqual(["Embeddings", "F16"]);
+    expect(fileBadges(undefined)).toEqual([]);
   });
 });
