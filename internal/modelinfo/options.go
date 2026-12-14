@@ -17,10 +17,11 @@ const (
 
 // Option is one llama-server argument the config editor may set on a model.
 //
-// The catalog is the whole of what the editor can put into a cmd. Arguments
-// that take a path, a URL, a host or a key are left out on purpose: an API
-// that could set them could read or write files, or open the model's server
-// to the network.
+// The catalog is the whole of what the editor can put into a cmd, beside the
+// model file and its vision projector, which are picked from the models
+// directory. Arguments that take a path, a URL, a host or a key are left out
+// on purpose: an API that could set them could read or write files, or open
+// the model's server to the network.
 type Option struct {
 	Key   string `json:"key"`
 	Group string `json:"group"`
@@ -77,6 +78,7 @@ const (
 	groupSpec      = "Speculative decoding"
 	groupReasoning = "Reasoning"
 	groupSampling  = "Sampling defaults"
+	groupVision    = "Vision"
 	groupPerf      = "Performance"
 )
 
@@ -179,6 +181,14 @@ func buildCatalog() []Option {
 		floatOpt("presence-penalty", groupSampling, "Presence penalty", "", "0", -2, 2, "--presence-penalty"),
 		floatOpt("frequency-penalty", groupSampling, "Frequency penalty", "", "0", -2, 2, "--frequency-penalty"),
 		intOpt("predict", groupSampling, "Max new tokens", "-1 is no limit.", "-1", -1, 1<<22, "--predict", "--n-predict", "-n"),
+
+		switchOpt("mmproj-offload", groupVision, "Projector on the GPU",
+			"Run the vision projector on the GPU. Off keeps it in system RAM, which is slower on each image.",
+			"on", []string{"--mmproj-offload"}, []string{"--no-mmproj-offload"}),
+		intOpt("image-min-tokens", groupVision, "Image tokens, min",
+			"Fewest tokens an image takes, for models that scale images to fit.", "from the model", 1, 1<<20, "--image-min-tokens"),
+		intOpt("image-max-tokens", groupVision, "Image tokens, max",
+			"Most tokens an image takes. A lower value saves context and time on large images.", "from the model", 1, 1<<20, "--image-max-tokens"),
 
 		intOpt("threads", groupPerf, "CPU threads", "-1 lets llama-server choose.", "-1", -1, 1024, "--threads", "-t"),
 		intOpt("batch-size", groupPerf, "Batch size", "Logical maximum batch size.", "2048", 1, 65536, "--batch-size", "-b"),

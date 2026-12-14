@@ -32,6 +32,7 @@
       if (value) rows.push([label, value]);
     };
     add("File", info?.path);
+    add("Vision projector", info?.projector);
     add("Architecture", file?.architecture);
     add("Parameters", file?.size_label);
     add("Quantization", file?.quant);

@@ -211,6 +211,60 @@ func setCmdOptions(lines []string, style yaml.Style, values map[string]string) (
 	return c.lines, nil
 }
 
+// setCmdArgument sets one argument that takes a value, the way setCmdOptions
+// sets an option: changed where it stands, added on a new last line, or
+// taken out when value is empty.
+func setCmdArgument(lines []string, style yaml.Style, flags []string, value string) ([]string, error) {
+	c := &cmdText{lines: slices.Clone(lines), style: style}
+	found, err := c.uses(flags, true)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case value == "":
+		c.remove(found)
+	case len(found) == 0:
+		err = c.add(flags[0] + " " + value)
+	default:
+		at := found[0]
+		line := c.lines[at.line]
+		c.lines[at.line] = line[:at.value.start] + value + line[at.value.end:]
+		c.remove(found[1:])
+	}
+	if err != nil {
+		return nil, err
+	}
+	return c.lines, nil
+}
+
+// ProjectorArg returns the vision projector a cmd loads beside its model.
+func ProjectorArg(cmd string) (string, bool) {
+	return modelinfo.ParseCmd(cmd).Value(modelinfo.ProjectorFlags...)
+}
+
+// checkProjector confirms that a loaded cmd has, or no longer has, a
+// projector after an edit that set one.
+func checkProjector(cmd string, want *string) error {
+	if want == nil {
+		return nil
+	}
+	_, set := ProjectorArg(cmd)
+	switch {
+	case *want == "" && set:
+		return fmt.Errorf("the cmd still loads a vision projector after the edit; a macro in the cmd names it, so take it out of the macro")
+	case *want != "" && !set:
+		return fmt.Errorf("the cmd does not load the vision projector after the edit")
+	}
+	return nil
+}
+
+func checkProjectorArg(arg *string) error {
+	if arg != nil && *arg != "" && !modelArgValue.MatchString(*arg) {
+		return fmt.Errorf("%w: the projector's path %q has characters that are not safe in a cmd; rename the file", ErrInvalidModel, *arg)
+	}
+	return nil
+}
+
 // checkOptions confirms that a loaded cmd has the options the way they were
 // asked for. It is what catches an argument a macro sets after the edit.
 func checkOptions(cmd string, values map[string]string) error {
