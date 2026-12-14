@@ -281,7 +281,7 @@ func (s *Server) draftModel(m *modeldl.Manager, editor *configedit.Editor, req a
 		draft.Name = *req.Name
 	}
 	if runsOnLlamaServer(file, known) {
-		draft.Servers = findLlamaServers()
+		draft.Servers = s.llamaServers()
 	}
 	if req.Server == "" && draft.From == "" && len(templates) == 0 && len(draft.Servers) > 0 {
 		req.Server = draft.Servers[0]
@@ -303,7 +303,7 @@ func (s *Server) draftModel(m *modeldl.Manager, editor *configedit.Editor, req a
 			}
 			draft.Problem += ", and a new model takes its cmd from one that runs audiocpp_server with the same family, so write the first one by hand"
 		case runsOnLlamaServer(file, known):
-			draft.Problem = noLlamaServer
+			draft.Problem = s.noLlamaServer()
 		default:
 			draft.Problem = "no model in the configuration can be copied: a new model takes its cmd from one that has a -m or --model argument, so write the first model by hand"
 		}

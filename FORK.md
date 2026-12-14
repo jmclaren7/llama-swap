@@ -67,6 +67,33 @@ Files: `internal/modeldl/`, `internal/server/downloads.go`,
 `ui/src/lib/downloadsApi.test.ts`, `ui/src/routes/Downloads.svelte`,
 `docs/kb/guides/operations/downloading-models.md`.
 
+### Install llama.cpp from the web UI
+
+Opt-in `-engines-dir <directory>` flag that lets `/api/engines` and an Engines
+page install llama.cpp builds into that directory, switch between them and
+delete them. The page offers the stable release and the newest build, and
+recommends a variant from the detected hardware. A build comes only from the
+llama.cpp project's releases and is checked against the sha256 GitHub lists. It
+is used only after it ran here and, for a GPU build, found a GPU. A link named
+`current` points at the build in use, so a model's `cmd` stays the same over
+updates, and the build before is kept. Installed engines are offered first when
+a model is added.
+
+Rationale: a new install needs an inference server before anything works, and
+getting one took a shell. It needs no root: GPU drivers and runtimes are named,
+not installed.
+
+Files: `internal/engines/`, `internal/modeldl/diskfree.go`,
+`internal/server/engines.go`, `internal/server/engines_test.go`,
+`internal/server/server.go`, `internal/server/route_table_test.go`,
+`internal/server/crosssite_test.go`, `internal/server/newmodel.go`,
+`internal/server/addmodel.go`, `llama-swap.go`, `ui/src/App.svelte`,
+`ui/src/components/AppSidebar.svelte`, `ui/src/lib/enginesApi.ts`,
+`ui/src/lib/enginesApi.test.ts`, `ui/src/routes/Engines.svelte`,
+`scripts/install.sh`, `scripts/uninstall.sh`, `README.md`,
+`docs/kb/guides/operations/installing-engines.md`,
+`docs/kb/guides/operations/downloading-models.md`.
+
 ### Add a downloaded file to the config as a model
 
 With both `-edit-config` and `-models-dir`, `POST /api/config/models` (and

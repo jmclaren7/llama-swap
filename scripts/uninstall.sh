@@ -62,7 +62,15 @@ if [ -d /usr/share/llama-swap/models ] && [ -n "$($SUDO ls -A /usr/share/llama-s
     fi
 fi
 
+if [ -d /usr/share/llama-swap/engines ] && [ -n "$($SUDO ls -A /usr/share/llama-swap/engines)" ]; then
+    size="$($SUDO du -sh /usr/share/llama-swap/engines | cut -f1)"
+    if confirm "Delete the llama.cpp builds llama-swap installed (/usr/share/llama-swap/engines, $size)?"; then
+        $SUDO rm -r /usr/share/llama-swap/engines
+    fi
+fi
+
 # rmdir leaves a directory alone when anything is still in it.
+$SUDO rmdir /usr/share/llama-swap/engines 2>/dev/null || :
 $SUDO rmdir /usr/share/llama-swap/models 2>/dev/null || :
 $SUDO rmdir /usr/share/llama-swap 2>/dev/null || status "Kept /usr/share/llama-swap, which still has files in it."
 

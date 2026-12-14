@@ -149,8 +149,9 @@ none) replace what the copied model has.
 ## The first model
 
 There is nothing to copy in a new config, so the first model starts from a
-`llama-server` found on the machine: beside llama-swap, on the `PATH` of the
-account it runs as, or in the usual places such as `/usr/local/bin`. **Start
+`llama-server` found on the machine: one installed on the Engines page, beside
+llama-swap, on the `PATH` of the account it runs as, or in the usual places
+such as `/usr/local/bin`. **Start
 from** lists what was found, also later, when you want a model without another
 one's settings. The block looks like this, with the options you choose added:
 
@@ -194,10 +195,10 @@ size. The context takes more on top, so check it against what the model uses.
   file is unfinished or already used by a model, or it is a later part of a
   split GGUF or a vision projector.
 - **"llama-server was not found on this machine":** there is no model to copy
-  and no server to start a new one with. Install
-  [llama.cpp](https://github.com/ggml-org/llama.cpp/releases) and put
-  `llama-server` on the `PATH` of the account llama-swap runs as. A service
-  often has a shorter `PATH` than your shell.
+  and no server to start a new one with. Install llama.cpp on the Engines page
+  (see `guides/operations/installing-engines`), or put `llama-server` on the
+  `PATH` of the account llama-swap runs as. A service often has a shorter
+  `PATH` than your shell.
 - **"No model in the configuration can be copied":** a model can be copied
   when it is written as a block of keys under its ID and its `cmd` has a `-m`
   or `--model` argument without quotes. Write the first model by hand. An
