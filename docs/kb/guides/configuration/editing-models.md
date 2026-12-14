@@ -156,11 +156,14 @@ server does. `--speaking-rate`, for one, does nothing there; a request sets
 
 Another quant is added as a copy of a model of the same family: the
 `audiocpp.model_spec.family` in the file has to be the copied `--family`.
-`audiocpp_server` answers only to the ID its `cmd` gives the model, and
-llama-swap sends it the name a request asked for. So the copy's `--model-id`
-becomes the new model's ID, unless the copied model has `useModelName`,
-which sends one fixed name whatever was asked for. Set it on a model that
-has aliases:
+`audiocpp_server` answers only to the ID its `cmd` gives the model, so the
+copy's `--model-id` becomes the new model's ID. It stays as it is when the
+copied model has `useModelName`, which sends one fixed name whatever was asked
+for.
+
+Aliases need nothing more: llama-swap sends the `--model-id` from the `cmd`,
+whichever name a request used. Only when the `cmd` names a `--config` file,
+which can hold several models, the name in the request goes through unchanged.
 
 ```yaml
 models:
@@ -169,7 +172,6 @@ models:
       audiocpp_server --host 127.0.0.1 --port ${PORT} --no-ui --backend vulkan
       --task tts --family kokoro_tts --model-id kokoro-82m
       --model /models/kokoro-82m-q8_0.gguf
-    useModelName: kokoro-82m     # so that the alias reaches the server under its ID
     aliases: [tts-1]
 ```
 
@@ -227,8 +229,9 @@ after.
 - **400: an option of another server.** `ctx-size` on an image or audio
   model, or `sd-steps` on a llama-server model. Each model takes the options
   of the server its `cmd` runs.
-- **"unknown model id" from an audio model's alias.** `audiocpp_server` was
-  sent the alias. Set `useModelName` to the model's `--model-id`.
+- **"unknown model id" from an audio model.** Its `useModelName` is not the
+  `--model-id` in its `cmd`, or the `cmd` has a `--config` file without a model
+  of that name.
 - **400: this file is an audio.cpp model.** It was added as a copy of a model
   that runs another server, or another family. Copy a model that runs
   `audiocpp_server` with the file's family; the first one is written by hand.

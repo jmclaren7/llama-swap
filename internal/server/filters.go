@@ -27,6 +27,7 @@ import (
 // re-attached with Content-Length / Transfer-Encoding cleanup so the downstream
 // reverse proxy forwards the correct bytes (see issue #11).
 func CreateFilterMiddleware(cfg config.Config) chain.Middleware {
+	cfg = withAudioModelNames(cfg)
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if !hasFilterableBody(r) ||
@@ -78,6 +79,7 @@ func CreateFilterMiddleware(cfg config.Config) chain.Middleware {
 // form is reconstructed and re-attached with Content-Type / Content-Length
 // cleanup so the downstream reverse proxy forwards the correct bytes.
 func CreateFormFilterMiddleware(cfg config.Config) chain.Middleware {
+	cfg = withAudioModelNames(cfg)
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if !hasFilterableBody(r) ||

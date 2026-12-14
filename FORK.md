@@ -284,6 +284,10 @@ audio.cpp's layout (`general.architecture` `audiocpp`) is a file kind of its
 own with its family. Adding one copies only a model of the same family, and
 the copy's `--model-id` becomes the new model's ID unless the copied model
 has `useModelName`, because the server answers to no other name.
+For the same reason a request through an alias is sent on with the `--model-id`
+from the `cmd` when the config sets no `useModelName`
+(`internal/server/audioname.go`, `internal/server/audioname_test.go`,
+`internal/server/filters.go`).
 
 A projector that declares only an audio encoder no longer gives its model
 the Vision capability. The model shows an Audio input badge instead, and the
