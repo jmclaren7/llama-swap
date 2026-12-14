@@ -14,6 +14,7 @@ import (
 	"github.com/mostlygeek/llama-swap/internal/config"
 	"github.com/mostlygeek/llama-swap/internal/configedit"
 	"github.com/mostlygeek/llama-swap/internal/modeldl"
+	"github.com/mostlygeek/llama-swap/internal/modelinfo"
 	"github.com/mostlygeek/llama-swap/internal/swaputil"
 )
 
@@ -37,6 +38,11 @@ type apiAddModel struct {
 	// /api/config/options returns, by option key. An empty value takes the
 	// argument out of the copied cmd.
 	Options map[string]string `json:"options"`
+	// Projector names a vision projector file in the models directory, by
+	// its path relative to it. "" leaves the new model without one. When it
+	// is absent the copied model's projector comes along, unless it cannot
+	// fit the new file.
+	Projector *string `json:"projector"`
 }
 
 type apiDraftCapacity struct {
@@ -64,6 +70,14 @@ type apiModelDraft struct {
 	Description string             `json:"description"`
 	Capacities  []apiDraftCapacity `json:"capacities"`
 	Templates   []apiTemplate      `json:"templates"`
+	// Projector is the vision projector the new model loads, relative to
+	// the models directory. ProjectorPath is set as well when it lies
+	// outside it, and ProjectorNote says when the copied model's projector
+	// was left out.
+	Projector     string               `json:"projector"`
+	ProjectorPath string               `json:"projector_path,omitempty"`
+	ProjectorNote string               `json:"projector_note,omitempty"`
+	Projectors    []apiProjectorChoice `json:"projectors"`
 	// Source is the config file the block goes into.
 	Source string `json:"source,omitempty"`
 	Block  string `json:"block,omitempty"`
@@ -192,7 +206,10 @@ func estimateCapacity(copied int, size, copiedSize int64) int {
 // that cannot be drafted at all; a draft that cannot be saved as it is
 // comes back with Problem set.
 func (s *Server) draftModel(m *modeldl.Manager, editor *configedit.Editor, req apiAddModel, write bool) (apiModelDraft, error) {
-	draft := apiModelDraft{File: req.File, From: req.From, ID: req.ID, Capacities: []apiDraftCapacity{}, Templates: []apiTemplate{}}
+	draft := apiModelDraft{
+		File: req.File, From: req.From, ID: req.ID,
+		Capacities: []apiDraftCapacity{}, Templates: []apiTemplate{}, Projectors: []apiProjectorChoice{},
+	}
 	size, err := modelFileSize(m, req.File)
 	if err != nil {
 		return draft, err
@@ -248,6 +265,40 @@ func (s *Server) draftModel(m *modeldl.Manager, editor *configedit.Editor, req a
 		arg = from.ModelArg[:i+1] + req.File
 	}
 
+	if choices, err := s.projectorChoices(m, abs); err == nil {
+		draft.Projectors = choices
+	}
+	var projector *string
+	wantProjector := ""
+	inherited, _ := configedit.ProjectorArg(s.cfg.Models[from.ID].Cmd)
+	switch {
+	case req.Projector != nil && *req.Projector == "":
+		projector = req.Projector
+	case req.Projector != nil:
+		written, loads, err := s.projectorArg(m, *req.Projector, arg, abs)
+		if err != nil {
+			return draft, err
+		}
+		projector, wantProjector = &written, loads
+		draft.Projector = *req.Projector
+	case inherited != "":
+		draft.Projector, draft.ProjectorPath = inModelsDir(m, inherited), inherited
+		file, known := s.modelFiles.Read(abs)
+		info, isProjector := s.modelFiles.Read(inherited)
+		if !known || !isProjector {
+			break
+		}
+		if fit, why := modelinfo.ProjectorFit(file, info); fit == modelinfo.FitNo {
+			none := ""
+			projector = &none
+			draft.Projector, draft.ProjectorPath = "", ""
+			draft.ProjectorNote = fmt.Sprintf("%s loads the projector %s, which does not fit this file (%s), so the new model is written without it.", from.ID, filepath.Base(inherited), why)
+		}
+	}
+	if draft.Projector != "" {
+		draft.ProjectorPath = ""
+	}
+
 	copiedSize, sized := diskSize(from.file)
 	capacities := map[string]int{}
 	estimated, copied := true, true
@@ -290,10 +341,14 @@ func (s *Server) draftModel(m *modeldl.Manager, editor *configedit.Editor, req a
 		CapacityNote: note,
 		TTL:          req.TTL,
 		Options:      req.Options,
+		Projector:    projector,
 		Check: func(model config.ModelConfig) error {
 			got, _ := configedit.ModelArg(model.Cmd)
 			if filepath.Clean(got) != abs {
 				return fmt.Errorf("the copied cmd would load %q, not %s", got, abs)
+			}
+			if wantProjector != "" {
+				return projectorCheck(wantProjector)(model)
 			}
 			return nil
 		},

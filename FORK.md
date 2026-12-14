@@ -5,8 +5,8 @@ small set of dashboard features for running a single home-lab instance: editing
 model aliases from the web UI, a Network page showing which URLs (LAN and
 Tailscale) clients can use to reach the server, a Downloads page that
 fetches model files from Hugging Face and adds them to the config, a Settings
-tab that changes a model's options, and badges that say what a model is
-before it is loaded. Everything else follows upstream; the fork is rebased onto upstream's `main` regularly, and each fork
+tab that changes a model's options and vision projector, and badges that say
+what a model is before it is loaded. Everything else follows upstream; the fork is rebased onto upstream's `main` regularly, and each fork
 change is kept as one commit on top of it.
 
 - Upstream: https://github.com/mostlygeek/llama-swap
@@ -147,6 +147,44 @@ Files: `internal/configedit/cmdedit.go`, `internal/configedit/editmodel.go`,
 `ui/src/components/model/ModelSettingsTab.svelte`,
 `ui/src/components/downloads/AddModelPanel.svelte`,
 `ui/src/routes/ModelDetail.svelte`, `ui/src/routes/Downloads.svelte`,
+`docs/kb/guides/configuration/editing-models.md`,
+`docs/kb/guides/operations/downloading-models.md`.
+
+### Pick a model's vision projector
+
+A model takes images only when its `cmd` loads a projector (`--mmproj`), and
+the settings editor leaves path arguments out, so there was no way to turn
+image input on from the UI. `PUT /api/config/models/{model...}` and `POST
+/api/config/models[/draft]` take `projector`: a file relative to the models
+directory, or `""` for none. The server accepts only a finished GGUF there
+whose metadata says it is a projector and whose projection width matches the
+model's embedding width, and writes the path itself, with the model's own
+directory macro. `GET` lists the choices and how each fits (same model name,
+same width only, or not at all). The Settings tab and the add-model panel
+have a Vision projector field, and the options catalog gains a Vision group
+(`--mmproj-offload`, image token limits). A copied model keeps the copied
+projector unless it cannot fit the new file.
+
+Also here: an update that changes nothing now reports a setting a macro
+supplies instead of answering "unchanged".
+
+Rationale: a multimodal model answers "image input is not supported" until
+its projector is in the `cmd`, and that took an edit of the config file.
+Tested together with MTP (`--spec-type draft-mtp`) on llama.cpp b12977.
+
+Files: `internal/modelinfo/file.go`, `internal/modelinfo/model.go`,
+`internal/modelinfo/options.go`, `internal/modelinfo/modelinfo_test.go`,
+`internal/configedit/cmdedit.go`, `internal/configedit/editmodel.go`,
+`internal/configedit/addmodel.go`, `internal/configedit/editmodel_test.go`,
+`internal/server/projector.go`, `internal/server/projector_test.go`,
+`internal/server/editmodel.go`, `internal/server/addmodel.go`,
+`ui/src/lib/configApi.ts`, `ui/src/lib/configApi.test.ts`,
+`ui/src/lib/downloadsApi.ts`, `ui/src/lib/types.ts`,
+`ui/src/components/model/ProjectorField.svelte`,
+`ui/src/components/model/ModelSettingsTab.svelte`,
+`ui/src/components/model/ModelDetailsTab.svelte`,
+`ui/src/components/downloads/AddModelPanel.svelte`,
+`ui/src/routes/Downloads.svelte`,
 `docs/kb/guides/configuration/editing-models.md`,
 `docs/kb/guides/operations/downloading-models.md`.
 

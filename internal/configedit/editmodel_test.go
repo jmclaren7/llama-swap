@@ -355,3 +355,93 @@ func TestConfigEdit_ModelSettings(t *testing.T) {
 	assert.Equal(t, "Flow", s.Name)
 	assert.Contains(t, s.Reason, "not written as a block of keys")
 }
+
+func TestConfigEdit_Projector(t *testing.T) {
+	e, path := writeConfig(t, capacityConfig)
+
+	changed, err := e.UpdateModel(Update{ID: "big-q6", Projector: strp("${models}/vision/mmproj-F16.gguf")}, true)
+	require.NoError(t, err)
+	original := changed.Before
+	assert.Contains(t, changed.After, "      --ctx-size 65536\n      --mmproj ${models}/vision/mmproj-F16.gguf\n    ttl: 3600")
+	assert.Contains(t, loadModels(t, path)["big-q6"].Cmd, "--mmproj /srv/models/vision/mmproj-F16.gguf")
+	settings, err := e.ModelSettings("big-q6")
+	require.NoError(t, err)
+	assert.Equal(t, "/srv/models/vision/mmproj-F16.gguf", settings.Projector)
+
+	t.Run("another projector takes its place", func(t *testing.T) {
+		changed, err := e.UpdateModel(Update{ID: "big-q6", Projector: strp("${models}/other.gguf"), Options: map[string]string{"ctx-size": "32768"}}, true)
+		require.NoError(t, err)
+		assert.Contains(t, changed.After, "      --ctx-size 32768\n      --mmproj ${models}/other.gguf\n    ttl: 3600")
+		assert.Equal(t, 1, strings.Count(changed.After, "--mmproj"))
+	})
+
+	t.Run("the check sees the loaded model and can refuse", func(t *testing.T) {
+		text := readFile(t, path)
+		var seen string
+		_, err := e.UpdateModel(Update{ID: "big-q6", Projector: strp("${models}/third.gguf"), Check: func(m config.ModelConfig) error {
+			seen, _ = ProjectorArg(m.Cmd)
+			return assert.AnError
+		}}, true)
+		assert.ErrorIs(t, err, ErrUnsupported)
+		assert.Equal(t, "/srv/models/third.gguf", seen)
+		assert.Equal(t, text, readFile(t, path))
+	})
+
+	t.Run("taken out", func(t *testing.T) {
+		changed, err := e.UpdateModel(Update{ID: "big-q6", Projector: strp(""), Options: map[string]string{"ctx-size": "65536"}}, true)
+		require.NoError(t, err)
+		assert.Equal(t, original, changed.After)
+		assert.Equal(t, capacityConfig, readFile(t, path))
+		settings, err := e.ModelSettings("big-q6")
+		require.NoError(t, err)
+		assert.Empty(t, settings.Projector)
+	})
+
+	t.Run("a new model with one, and a copy without it", func(t *testing.T) {
+		added, err := e.AddModel(Addition{
+			ID: "big-vision", From: "big-q6", ModelArg: "${models}/big-q6-00001-of-00002.gguf", Projector: strp("${models}/mmproj.gguf"),
+		}, true)
+		require.NoError(t, err)
+		assert.Contains(t, added.Block, "      --ctx-size 65536\n      --mmproj ${models}/mmproj.gguf\n")
+
+		added, err = e.AddModel(Addition{ID: "big-kept", From: "big-vision", ModelArg: "${models}/big-q6-00001-of-00002.gguf"}, false)
+		require.NoError(t, err)
+		assert.Contains(t, added.Block, "--mmproj ${models}/mmproj.gguf", "a copy keeps the copied model's projector")
+
+		added, err = e.AddModel(Addition{ID: "big-text", From: "big-vision", ModelArg: "${models}/big-q6-00001-of-00002.gguf", Projector: strp("")}, false)
+		require.NoError(t, err)
+		assert.NotContains(t, added.Block, "--mmproj")
+	})
+
+	for name, tc := range map[string]struct {
+		id, projector string
+		want          error
+	}{
+		"a path with a space":                  {"big-q6", "/srv/my models/p.gguf", ErrInvalidModel},
+		"a path that carries an argument":      {"big-q6", "/p.gguf --rpc evil:1", ErrInvalidModel},
+		"a path that starts a comment":         {"big-q6", "/p.gguf#x", ErrInvalidModel},
+		"a cmd on one line cannot be added to": {"small", "/srv/models/p.gguf", ErrUnsupported},
+	} {
+		t.Run(name, func(t *testing.T) {
+			text := readFile(t, path)
+			_, err := e.UpdateModel(Update{ID: tc.id, Projector: strp(tc.projector)}, true)
+			assert.ErrorIs(t, err, tc.want)
+			assert.Equal(t, text, readFile(t, path))
+		})
+	}
+
+	t.Run("a projector a macro names cannot be taken out", func(t *testing.T) {
+		e, path := writeConfig(t, "macros:\n  server: /bin/true --port ${PORT} --mmproj /p.gguf\nmodels:\n  m:\n    cmd: |\n      ${server}\n      -m /a.gguf\n")
+		text := readFile(t, path)
+		_, err := e.UpdateModel(Update{ID: "m", Projector: strp("")}, true)
+		assert.ErrorIs(t, err, ErrUnsupported)
+		assert.ErrorContains(t, err, "a macro in the cmd names it")
+		assert.Equal(t, text, readFile(t, path))
+
+		changed, err := e.UpdateModel(Update{ID: "m", Projector: strp("/q.gguf")}, true)
+		require.NoError(t, err)
+		assert.Contains(t, changed.After, "      -m /a.gguf\n      --mmproj /q.gguf")
+		got, _ := ProjectorArg(loadModels(t, path)["m"].Cmd)
+		assert.Equal(t, "/q.gguf", got, "the model's own line comes after the macro's")
+	})
+}

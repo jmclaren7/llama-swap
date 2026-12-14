@@ -88,6 +88,8 @@ func (a Args) Options() map[string]string {
 type Model struct {
 	// Path is the model file the cmd names.
 	Path string `json:"path,omitempty"`
+	// Projector is the vision projector the cmd loads beside the model.
+	Projector string `json:"projector,omitempty"`
 	// File is absent when the file is missing or is not a GGUF.
 	File *File `json:"file,omitempty"`
 	// Context is the context size the cmd asks for.
@@ -106,6 +108,10 @@ var backends = []struct{ marker, label string }{
 	{"rocm", "ROCm"}, {"hip", "ROCm"}, {"cuda", "CUDA"}, {"vulkan", "Vulkan"},
 	{"metal", "Metal"}, {"sycl", "SYCL"}, {"opencl", "OpenCL"}, {"cpu", "CPU"},
 }
+
+// ProjectorFlags are the spellings of the llama-server argument that loads
+// a vision projector, the one to write first.
+var ProjectorFlags = []string{"--mmproj", "-mm"}
 
 // Describe reads a model's cmd, and its file through files. It returns nil
 // for a cmd that does not run llama-server on a GGUF file, because the same
@@ -130,7 +136,8 @@ func Describe(cmd string, files *Files) *Model {
 	if n, err := strconv.Atoi(first(args.Value("--ctx-size", "-c"))); err == nil && n > 0 {
 		m.Context = n
 	}
-	if args.Has("--mmproj", "-mm") {
+	if projector, ok := args.Value(ProjectorFlags...); ok {
+		m.Projector = projector
 		m.Capabilities = append(m.Capabilities, "vision")
 	}
 	if args.Has("--embedding", "--embeddings") {

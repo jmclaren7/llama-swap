@@ -30,6 +30,24 @@ export interface ModelCapacity {
   value: number;
 }
 
+/** A projector file in the models directory and how it fits one model. */
+export interface ProjectorChoice {
+  /** Relative to the models directory. */
+  file: string;
+  /** The model the projector says it was made for. */
+  name?: string;
+  size: number;
+  /** yes: made for the model. maybe: the same width under another name. no: cannot be loaded with it. */
+  fit: "yes" | "maybe" | "no";
+  note?: string;
+}
+
+export interface ModelProjectors {
+  /** The projector the cmd loads, relative to the models directory; "" for none or one from elsewhere. */
+  current: string;
+  choices: ProjectorChoice[];
+}
+
 /** How a model is written in the config. */
 export interface ModelSettings {
   id: string;
@@ -43,6 +61,10 @@ export interface ModelSettings {
   capacities: ModelCapacity[];
   /** The llama-server options the cmd sets, by option key. */
   options: Record<string, string>;
+  /** The vision projector the cmd loads, as a full path; "" when it loads none. */
+  projector: string;
+  /** Absent when llama-swap runs without -models-dir, where a projector is picked from. */
+  projectors?: ModelProjectors;
 }
 
 /** Fields left out stay as they are in the config. */
@@ -52,6 +74,8 @@ export interface ModelUpdate {
   ttl?: number;
   capacities?: Record<string, number>;
   options?: Record<string, string>;
+  /** A projector file relative to the models directory; "" takes the projector out. */
+  projector?: string;
 }
 
 export interface ModelChange {
@@ -164,4 +188,25 @@ export function optionProblem(option: ModelOption, value: string): string {
   if (option.min !== undefined && n < option.min) return `${option.label} must be at least ${option.min}.`;
   if (option.max !== undefined && n > option.max) return `${option.label} must be at most ${option.max}.`;
   return "";
+}
+
+/** The menu line for a projector file. */
+export function projectorLabel(choice: ProjectorChoice): string {
+  if (choice.fit === "yes") return `${choice.file} (made for this model)`;
+  if (choice.fit === "no") return `${choice.file} (does not fit${choice.note ? `: ${choice.note}` : ""})`;
+  return choice.note ? `${choice.file} (${choice.note})` : choice.file;
+}
+
+/**
+ * What a projector field starts from: the file in the models directory, or
+ * the full path of one the cmd loads from somewhere else, or "" for none. A
+ * full path never equals a choice, so it stands for "leave it as it is".
+ */
+export function projectorBase(projector: string, current: string): string {
+  return current || projector || "";
+}
+
+/** Whether a field value is a projector outside the models directory, which can be kept but not picked. */
+export function isOutsideProjector(value: string, choices: ProjectorChoice[]): boolean {
+  return value !== "" && !choices.some((c) => c.file === value);
 }
