@@ -168,6 +168,10 @@ describe("adding a file as a model", () => {
     expect(capacityHint(estimated, 52500, "q6")).toContain("Copied from q6");
     expect(capacityHint(estimated, 70000, "q6")).toBe("The estimate was 63400; q6 declares 52500.");
     expect(capacityHint({ pool: "gtt", value: 500, copied: 500 }, 600, "q6")).toBe("q6 declares 500.");
+    // A model that is not a copy has nothing to compare with.
+    expect(capacityHint({ pool: "gtt", value: 1100, copied: 0, estimate: 1100 }, 1100, "")).toContain("Estimated from the file size.");
+    expect(capacityHint({ pool: "gtt", value: 1100, copied: 0, estimate: 1100 }, 900, "")).toBe("The estimate from the file size was 1100.");
+    expect(capacityHint({ pool: "gtt", value: 0, copied: 0 }, 0, "")).toContain("0 when it does not use it");
   });
 
   it("drafts and adds with the same body", async () => {

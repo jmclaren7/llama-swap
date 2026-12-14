@@ -60,8 +60,10 @@ type Template struct {
 // fields here differ from the copied block, so an addition cannot introduce
 // a command the config does not already run.
 type Addition struct {
-	ID          string
+	ID string
+	// From is the model to copy. Server is used instead when it is set.
 	From        string
+	Server      *NewServer
 	Name        string
 	Description string
 	// ModelArg replaces the copied cmd's model file.
@@ -560,7 +562,10 @@ func (e *Editor) AddModel(a Addition, write bool) (Added, error) {
 	}
 	// The new model runs the copied model's server, so that is whose options
 	// and file arguments it takes.
-	engine := engineOf(current.Models[a.From].Cmd)
+	engine := modelinfo.EngineLlama
+	if a.Server == nil {
+		engine = engineOf(current.Models[a.From].Cmd)
+	}
 	options, err := normalizeOptions(a.Options, engine)
 	if err != nil {
 		return Added{}, err
@@ -583,16 +588,29 @@ func (e *Editor) AddModel(a Addition, write bool) (Added, error) {
 		}
 	}
 
-	tpl, err := findBlock(files, a.From)
-	if err != nil {
+	var tpl *block
+	var at placement
+	from, modelID := a.From, ""
+	if a.Server != nil {
+		from = newModelID
+		if tpl, err = a.Server.template(); err != nil {
+			return Added{}, err
+		}
+		if at, err = placeNew(files); err != nil {
+			return Added{}, err
+		}
+	} else {
+		if tpl, err = findBlock(files, a.From); err != nil {
+			return Added{}, err
+		}
+		modelID = audioModelID(current.Models[a.From], a.ID)
+		at = placement{f: tpl.f, line: tpl.end, gap: true, keyIndent: tpl.keyIndent, indent: tpl.indent, quoted: tpl.quoted}
+	}
+	if _, err := tpl.template(from); err != nil {
 		return Added{}, err
 	}
-	if _, err := tpl.template(a.From); err != nil {
-		return Added{}, err
-	}
-	modelID := audioModelID(current.Models[a.From], a.ID)
 	body, err := tpl.apply(rewrite{
-		fresh: true, id: a.From, name: &a.Name, description: &a.Description, modelArg: a.ModelArg,
+		fresh: true, id: from, name: &a.Name, description: &a.Description, modelArg: a.ModelArg,
 		capacities: a.Capacities, capacityNote: a.CapacityNote, scalars: ttlScalar(a.TTL), options: options,
 		projector: a.Projector, components: a.Components, audioModelID: modelID,
 	})
@@ -601,22 +619,26 @@ func (e *Editor) AddModel(a Addition, write bool) (Added, error) {
 	}
 
 	key := quote(a.ID)
-	if !tpl.quoted {
+	if !at.quoted {
 		key = quoteKey(a.ID)
 	}
-	text := []string{tpl.keyIndent + key + ":"}
+	text := []string{at.keyIndent + key + ":"}
 	for _, line := range body {
 		if line != "" {
-			line = tpl.indent + line
+			line = at.indent + line
 		}
 		text = append(text, line)
 	}
-	f := tpl.f
-	insert := []string{f.eol("")}
+	f := at.f
+	var insert []string
+	if at.gap {
+		insert = append(insert, f.eol(""))
+	}
 	for _, line := range text {
 		insert = append(insert, f.eol(line))
 	}
-	f.apply([]edit{{line: tpl.end, insert: insert}})
+	f.apply(at.edits)
+	f.apply([]edit{{line: at.line, insert: insert}})
 	data := f.text()
 
 	cfg, err := config.LoadConfigSourcesWith(e.ConfigPath, e.ConfigDir, map[string][]byte{f.path: data})
@@ -627,15 +649,20 @@ func (e *Editor) AddModel(a Addition, write bool) (Added, error) {
 	if !found {
 		return Added{}, fmt.Errorf("internal error: the new model %q does not read back", a.ID)
 	}
-	// A splice that landed inside the copied model would still be valid
-	// YAML, so the copied model is read back too.
-	edited, err := parseFile(f.path, data)
-	if err != nil {
-		return Added{}, fmt.Errorf("internal error: edited %s does not parse: %w", f.path, err)
+	// A splice that landed inside another model would still be valid YAML,
+	// so the others are read back too.
+	if err := othersUnchanged(current, cfg, a.ID); err != nil {
+		return Added{}, err
 	}
-	after, err := findBlock([]*sourceFile{edited}, a.From)
-	if err != nil || !slices.Equal(after.body, tpl.body) {
-		return Added{}, fmt.Errorf("internal error: adding %q would have changed model %q", a.ID, a.From)
+	if a.Server == nil {
+		edited, err := parseFile(f.path, data)
+		if err != nil {
+			return Added{}, fmt.Errorf("internal error: edited %s does not parse: %w", f.path, err)
+		}
+		after, err := findBlock([]*sourceFile{edited}, a.From)
+		if err != nil || !slices.Equal(after.body, tpl.body) {
+			return Added{}, fmt.Errorf("internal error: adding %q would have changed model %q", a.ID, a.From)
+		}
 	}
 	if err := checkOptions(model.Cmd, options); err != nil {
 		return Added{}, fmt.Errorf("%w: %v", ErrUnsupported, err)

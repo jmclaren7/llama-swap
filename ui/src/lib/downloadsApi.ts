@@ -235,6 +235,10 @@ export interface ModelDraft {
   description: string;
   capacities: DraftCapacity[];
   templates: ModelTemplate[];
+  /** The llama-server programs on the machine that can run the file without copying a model. */
+  servers: string[];
+  /** The one the draft uses; absent for a copy. */
+  server?: string;
   /** The vision projector the new model loads, relative to the models directory; "" for none. */
   projector: string;
   /** Set instead when that projector lies outside the models directory. */
@@ -259,6 +263,8 @@ export interface ModelDraft {
 export interface AddModelRequest {
   file: string;
   from?: string;
+  /** Starts the model from scratch with one of the draft's servers, instead of copying one. */
+  server?: string;
   id?: string;
   name?: string;
   description?: string;
@@ -312,6 +318,12 @@ export function canAddFile(file: LocalFile): boolean {
 
 /** How a capacity value came about, for the line under its field. */
 export function capacityHint(capacity: DraftCapacity, value: number, from: string): string {
+  if (from === "") {
+    if (capacity.estimate === undefined) return "What the model takes from this pool; 0 when it does not use it.";
+    return value === capacity.estimate
+      ? "Estimated from the file size. The context takes more on top. Not measured."
+      : `The estimate from the file size was ${capacity.estimate}.`;
+  }
   if (capacity.estimate !== undefined && value === capacity.estimate) {
     return `Estimated: ${from} declares ${capacity.copied}, moved by the difference in file size. Not measured.`;
   }

@@ -27,7 +27,10 @@ var notInModelID = regexp.MustCompile(`[^a-z0-9._:/@+-]+`)
 type apiAddModel struct {
 	File string `json:"file"`
 	From string `json:"from"`
-	ID   string `json:"id"`
+	// Server starts the model from scratch instead of copying one. It is one
+	// of the draft's Servers.
+	Server string `json:"server"`
+	ID     string `json:"id"`
 	// Name and Description are left out of the block when set to "".
 	Name        *string        `json:"name"`
 	Description *string        `json:"description"`
@@ -75,6 +78,10 @@ type apiModelDraft struct {
 	Description string             `json:"description"`
 	Capacities  []apiDraftCapacity `json:"capacities"`
 	Templates   []apiTemplate      `json:"templates"`
+	// Servers are the llama-server programs on this machine that could run
+	// the file without copying a model. Server is the one the draft uses.
+	Servers []string `json:"servers"`
+	Server  string   `json:"server,omitempty"`
 	// Projector is the vision projector the new model loads, relative to
 	// the models directory. ProjectorPath is set as well when it lies
 	// outside it, and ProjectorNote says when the copied model's projector
@@ -241,6 +248,10 @@ func (s *Server) draftModel(m *modeldl.Manager, editor *configedit.Editor, req a
 	draft := apiModelDraft{
 		File: req.File, From: req.From, ID: req.ID,
 		Capacities: []apiDraftCapacity{}, Templates: []apiTemplate{}, Projectors: []apiProjectorChoice{},
+		Servers: []string{},
+	}
+	if req.From != "" && req.Server != "" {
+		return draft, fmt.Errorf("%w: a model is either copied (from) or new (server), not both", configedit.ErrInvalidModel)
 	}
 	size, err := modelFileSize(m, req.File)
 	if err != nil {
@@ -269,6 +280,15 @@ func (s *Server) draftModel(m *modeldl.Manager, editor *configedit.Editor, req a
 	if req.Name != nil {
 		draft.Name = *req.Name
 	}
+	if runsOnLlamaServer(file, known) {
+		draft.Servers = findLlamaServers()
+	}
+	if req.Server == "" && draft.From == "" && len(templates) == 0 && len(draft.Servers) > 0 {
+		req.Server = draft.Servers[0]
+	}
+	if req.Server != "" {
+		return s.draftNewModel(m, editor, req, draft, file, write)
+	}
 	if draft.From == "" {
 		draft.From = closestTemplate(templates, req.File)
 	}
@@ -282,6 +302,8 @@ func (s *Server) draftModel(m *modeldl.Manager, editor *configedit.Editor, req a
 				draft.Problem += " of the family " + file.Family
 			}
 			draft.Problem += ", and a new model takes its cmd from one that runs audiocpp_server with the same family, so write the first one by hand"
+		case runsOnLlamaServer(file, known):
+			draft.Problem = noLlamaServer
 		default:
 			draft.Problem = "no model in the configuration can be copied: a new model takes its cmd from one that has a -m or --model argument, so write the first model by hand"
 		}
