@@ -48,7 +48,10 @@
   let saving = $state(false);
 
   let id = $state("");
+  // What the new model starts from: a model to copy, or a server to run it
+  // with from scratch. One of them is "".
   let from = $state("");
+  let server = $state("");
   let name = $state("");
   let description = $state("");
   let capacities = $state<Record<string, string>>({});
@@ -92,13 +95,17 @@
   let problem = $derived(error || capacityProblem || ttlProblem || optionsProblem || draft?.problem || "");
   let canSave = $derived(draft?.block !== undefined && draft.block !== "" && problem === "" && !pending && !saving);
 
+  function source(): Pick<AddModelRequest, "from" | "server"> {
+    return server === "" ? { from } : { server };
+  }
+
   function request(): AddModelRequest {
     const values: Record<string, number> = {};
     for (const [pool, text] of Object.entries(capacities)) {
       const value = capacityValue(text);
       if (value !== undefined) values[pool] = value;
     }
-    const wanted: AddModelRequest = { file, from, id: id.trim(), name: name.trim(), description: description.trim(), capacities: values };
+    const wanted: AddModelRequest = { file, ...source(), id: id.trim(), name: name.trim(), description: description.trim(), capacities: values };
     if (/^\d+$/.test(ttl.trim()) && Number(ttl.trim()) !== baseTTL) wanted.ttl = Number(ttl.trim());
     const changed = optionChanges(baseOptions, optionValues);
     if (Object.keys(changed).length > 0) wanted.options = changed;
@@ -133,6 +140,7 @@
       }
       if (adopt !== "none") {
         from = got.from;
+        server = got.server ?? "";
         adoptTemplate(got.from);
         description = got.description;
         capacities = Object.fromEntries(got.capacities.map((c) => [c.pool, String(c.value)]));
@@ -149,10 +157,17 @@
     }
   }
 
-  function chooseTemplate(value: string) {
+  // Menu values carry their kind, because a model ID and a path could be
+  // the same text.
+  const copyPrefix = "copy:";
+  const serverPrefix = "server:";
+  let start = $derived(server !== "" ? serverPrefix + server : from !== "" ? copyPrefix + from : "");
+
+  function chooseStart(value: string) {
     clearTimeout(timer);
-    from = value;
-    void load({ file, from: value, id: id.trim(), name: name.trim() }, "template");
+    from = value.startsWith(copyPrefix) ? value.slice(copyPrefix.length) : "";
+    server = value.startsWith(serverPrefix) ? value.slice(serverPrefix.length) : "";
+    void load({ file, ...source(), id: id.trim(), name: name.trim() }, "template");
   }
 
   function edited() {
@@ -214,22 +229,39 @@
         <Input id="add-model-id" type="text" class="h-8 font-mono text-sm" bind:value={id} oninput={edited} />
       </div>
 
-      <div class="flex flex-col gap-1">
-        <Label for="add-model-from" class="text-xs">Copy settings from</Label>
-        {#if draft.templates.length > 0}
-          <Select.Root type="single" value={from} onValueChange={chooseTemplate}>
+      <div class="flex min-w-0 flex-col gap-1">
+        <Label for="add-model-from" class="text-xs">Start from</Label>
+        {#if draft.templates.length > 0 || draft.servers.length > 0}
+          <Select.Root type="single" value={start} onValueChange={chooseStart}>
             <Select.Trigger id="add-model-from" size="sm" class="h-8 w-full font-mono text-sm">
-              {from || "Choose a model"}
+              <span class="truncate" title={server || undefined}>
+                {server !== "" ? `New: ${server}` : from || "Choose a model"}
+              </span>
             </Select.Trigger>
             <Select.Content>
-              {#each draft.templates as template (template.id)}
-                <Select.Item value={template.id}>
-                  <span class="font-mono">{template.id}</span>
-                  {#if template.name}
-                    <span class="text-xs text-muted-foreground">{template.name}</span>
-                  {/if}
-                </Select.Item>
-              {/each}
+              {#if draft.templates.length > 0}
+                <Select.Group>
+                  <Select.Label>Copy the settings of</Select.Label>
+                  {#each draft.templates as template (template.id)}
+                    <Select.Item value={copyPrefix + template.id}>
+                      <span class="font-mono">{template.id}</span>
+                      {#if template.name}
+                        <span class="text-xs text-muted-foreground">{template.name}</span>
+                      {/if}
+                    </Select.Item>
+                  {/each}
+                </Select.Group>
+              {/if}
+              {#if draft.servers.length > 0}
+                <Select.Group>
+                  <Select.Label>New, with default settings</Select.Label>
+                  {#each draft.servers as path (path)}
+                    <Select.Item value={serverPrefix + path}>
+                      <span class="font-mono">{path}</span>
+                    </Select.Item>
+                  {/each}
+                </Select.Group>
+              {/if}
             </Select.Content>
           </Select.Root>
         {:else}
@@ -284,7 +316,7 @@
           idPrefix="add-model"
           onchange={edited}
         />
-      {:else if draft.from && takesProjector(draft.engine)}
+      {:else if (draft.from || draft.server) && takesProjector(draft.engine)}
         <ProjectorField bind:value={projector} base={suggestedProjector} choices={draft.projectors} idPrefix="add-model" onchange={edited} />
         {#if draft.projector_note && projector === suggestedProjector}
           <p class="text-xs text-amber-700 sm:col-span-2 dark:text-amber-400">{draft.projector_note}</p>
@@ -295,7 +327,12 @@
       <button type="submit" class="hidden" tabindex="-1" aria-hidden="true"></button>
     </form>
 
-    {#if draft.from}
+    {#if draft.server}
+      <p class="mt-3 text-xs text-muted-foreground">
+        The model runs on <code class="font-mono">{draft.server}</code> with its default settings and the options below.
+        By default llama-server sizes the context to the memory that is free.
+      </p>
+    {:else if draft.from}
       <p class="mt-3 text-xs text-muted-foreground">
         The command and every other setting are copied from <code class="font-mono">{draft.from}</code>, with the model file
         swapped and the options below applied. Adding the same file again with other options gives it a second
@@ -303,7 +340,7 @@
       </p>
     {/if}
 
-    {#if options.length > 0 && draft.from}
+    {#if options.length > 0 && (draft.from || draft.server)}
       <div class="mt-3">
         <ModelOptionsForm
           {options}
