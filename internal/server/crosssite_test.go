@@ -72,7 +72,7 @@ func TestServer_CrossSiteRefusedOnEveryRouteThatChangesSomething(t *testing.T) {
 		if access != grant.Operator.Name() || !hasMethod || (method == http.MethodGet && path != "/unload") {
 			continue
 		}
-		for _, part := range []string{"{model...}", "{path...}", "{id}", "{peer}"} {
+		for _, part := range []string{"{model...}", "{path...}", "{id}", "{peer}", "{variant}", "{build}"} {
 			path = strings.ReplaceAll(path, part, "x")
 		}
 		require.NotContains(t, path, "{", "give this test a value for the wildcard in %s", pattern)
