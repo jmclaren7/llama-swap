@@ -1,13 +1,14 @@
 import { apiFetch } from "./uiAuth";
 import { check } from "./downloadsApi";
 
-/** One llama-server argument the config editor can set on a model. */
+/** One server argument the config editor can set on a model. */
 export interface ModelOption {
   key: string;
   group: string;
   label: string;
   help?: string;
-  kind: "choice" | "int" | "float" | "switch";
+  /** text: a short name, such as a voice, that has to match pattern. */
+  kind: "choice" | "int" | "float" | "switch" | "text";
   flags: string[];
   off_flags?: string[];
   choices?: string[];
@@ -18,8 +19,10 @@ export interface ModelOption {
   max?: number;
   /** Values an int option accepts beside a number. */
   words?: string[];
+  /** The regular expression a text option's value has to match. */
+  pattern?: string;
   unit?: string;
-  /** What llama-server does when the argument is absent. */
+  /** What the server does when the argument is absent. */
   default?: string;
   /** The file feature this option is about. */
   for?: string;
@@ -77,7 +80,7 @@ export interface ModelSettings {
   description: string;
   ttl: number;
   capacities: ModelCapacity[];
-  /** The llama-server options the cmd sets, by option key. */
+  /** The options of the model's server that the cmd sets, by option key. */
   options: Record<string, string>;
   /** The vision projector the cmd loads, as a full path; "" when it loads none. */
   projector: string;
@@ -89,6 +92,8 @@ export interface ModelSettings {
   component_slots?: ComponentSlot[];
   /** The files a slot can be set to. Absent without -models-dir. */
   component_files?: ComponentFile[];
+  /** The voices the config lists for an audio model. */
+  voices?: string[];
 }
 
 /** Fields left out stay as they are in the config. */
@@ -203,9 +208,15 @@ export function optionChoices(option: ModelOption, current: string): { value: st
   return choices;
 }
 
-/** The first thing wrong with a typed number, or "" when it can be sent. The server checks again. */
+/** The first thing wrong with a typed value, or "" when it can be sent. The server checks again. */
 export function optionProblem(option: ModelOption, value: string): string {
   const text = value.trim();
+  if (text !== "" && option.kind === "text") {
+    if (option.pattern && !new RegExp(option.pattern).test(text)) {
+      return `${option.label} is a name without spaces, made of letters, digits and a few signs such as _ and -.`;
+    }
+    return "";
+  }
   if (text === "" || (option.kind !== "int" && option.kind !== "float")) return "";
   if (option.words?.includes(text)) return "";
   const pattern = option.kind === "int" ? /^-?\d+$/ : /^-?\d+(\.\d+)?$/;
@@ -238,11 +249,43 @@ export function isOutsideProjector(value: string, choices: ProjectorChoice[]): b
 }
 
 export const imageEngine = "sd-server";
+export const audioEngine = "audiocpp_server";
 
-/** The options of one server. An option without an engine is llama-server's. */
+const llamaEngine = "llama-server";
+
+/**
+ * The options of one server. An option without an engine is llama-server's,
+ * and so is a model whose server the catalog does not know.
+ */
 export function optionsForEngine(options: ModelOption[], engine: string | undefined): ModelOption[] {
-  const wanted = engine === imageEngine ? imageEngine : "llama-server";
-  return options.filter((o) => (o.engine ?? "llama-server") === wanted);
+  const wanted = engine === imageEngine || engine === audioEngine ? engine : llamaEngine;
+  return options.filter((o) => (o.engine ?? llamaEngine) === wanted);
+}
+
+/** The server whose options a model takes, for the heading above them. */
+export function engineName(engine: string | undefined): string {
+  return engine === imageEngine || engine === audioEngine ? engine : llamaEngine;
+}
+
+/** Whether a model's server loads a projector beside the model, which only llama-server does. */
+export function takesProjector(engine: string | undefined): boolean {
+  return engineName(engine) === llamaEngine;
+}
+
+/**
+ * The feature keys that decide which options are shown first: an image
+ * model's own, a speech model's voice, and otherwise what the model's file
+ * has.
+ */
+export function engineFeatures(engine: string | undefined, capabilities: string[] | undefined, fileFeatures: string[]): string[] {
+  if (engine === imageEngine) return ["image"];
+  if (engine === audioEngine) return capabilities?.includes("audio_speech") ? ["speech"] : [];
+  return fileFeatures;
+}
+
+/** Values to offer while typing a text option, by option key: an audio model's voices for its default voice. */
+export function optionSuggestions(voices: string[] | undefined): Record<string, string[]> {
+  return voices && voices.length > 0 ? { "audio-voice-id": voices } : {};
 }
 
 /**

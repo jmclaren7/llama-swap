@@ -31,8 +31,9 @@ type apiComponentFile struct {
 }
 
 // componentFiles lists the finished files in the models directory that can
-// be a component: GGUF and safetensors files that are not vision projectors.
-// What a file is for cannot be read from it, so every such file is listed.
+// be a component: GGUF and safetensors files that are neither projectors nor
+// audio.cpp models. What a file is for cannot be read from it, so every such
+// file is listed.
 func (s *Server) componentFiles(m *modeldl.Manager) ([]apiComponentFile, error) {
 	files, err := m.Files()
 	if err != nil {
@@ -47,7 +48,7 @@ func (s *Server) componentFiles(m *modeldl.Manager) ([]apiComponentFile, error) 
 		if !strings.HasSuffix(name, ".gguf") && !strings.HasSuffix(name, ".safetensors") {
 			continue
 		}
-		if info, ok := s.modelFiles.Read(m.Abs(f.Path)); ok && info.Kind == modelinfo.KindProjector {
+		if info, ok := s.modelFiles.Read(m.Abs(f.Path)); ok && (info.Kind == modelinfo.KindProjector || info.Kind == modelinfo.KindAudio) {
 			continue
 		}
 		out = append(out, apiComponentFile{File: f.Path, Size: f.Size})

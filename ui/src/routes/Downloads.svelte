@@ -316,7 +316,7 @@
         {/if}
 
         {#if projectors.length > 0}
-          <h5 class="mt-4 text-xs font-semibold text-muted-foreground">Vision projectors</h5>
+          <h5 class="mt-4 text-xs font-semibold text-muted-foreground">Projectors</h5>
           {@render groupRows(projectors)}
         {/if}
 
@@ -419,7 +419,10 @@
                   {#if file.used_by.length > 0}
                     <span>Used by {file.used_by.join(", ")}</span>
                   {:else if file.info?.kind === "projector"}
-                    <span>Not loaded by a model. Choose it on a model's Settings tab to give that model image input.</span>
+                    <span>
+                      Not loaded by a model. Choose it on a model's Settings tab to give that model
+                      {file.info.audio && !file.info.vision ? "audio" : "image"} input.
+                    </span>
                   {:else if !file.partial}
                     <span>Not in the configuration</span>
                   {/if}

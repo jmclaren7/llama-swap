@@ -92,6 +92,13 @@ describe("classifyModel", () => {
     expect(classifyModel(fixture(undefined, ["audio"], ["text"]))).toBe("audio");
   });
 
+  it("classifies a transcription model on audiocpp_server as audio", () => {
+    // live: parakeet-tdt-0.6b-v3 (audio -> text), which is not a chat model
+    const model = { ...fixture({ audio_transcriptions: true }, ["text"], ["audio"]), info: { engine: "audiocpp_server" } };
+    expect(classifyModel(model)).toBe("audio");
+    expect(classifyModel({ ...model, info: { engine: "llama-server" } })).toBe("chat");
+  });
+
   it("classifies by the embeddings flag, which wins over text->text", () => {
     // live after the flag lands: embed-gte-modernbert-base probes as text->text
     expect(

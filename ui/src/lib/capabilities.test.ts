@@ -212,7 +212,10 @@ describe("badges from the model's file and cmd", () => {
   });
 
   it("has a color for every feature key the server sends", () => {
-    for (const key of ["moe", "cpu_moe", "mtp", "ngram", "spec", "draft", "backend", "slots", "kv", "lora"]) {
+    const keys = ["moe", "cpu_moe", "mtp", "ngram", "spec", "draft", "backend", "slots", "kv", "lora"];
+    const image = ["steps", "residency", "offload"];
+    const audio = ["family", "task", "voice", "streaming", "audio_in"];
+    for (const key of [...keys, ...image, ...audio]) {
       expect(capabilityBadgeClass[key], key).toBeTruthy();
     }
   });
@@ -261,5 +264,44 @@ describe("image model badges", () => {
     });
     expect(badges.map((b) => b.label)).toEqual(["Image Gen", "Img→Img", "Vulkan", "6 steps"]);
     expect(badges.every((b) => badgeClass(b) !== "")).toBe(true);
+  });
+});
+
+describe("audio model badges", () => {
+  it("calls an audio.cpp file what it is, with its family", () => {
+    const badges = fileBadges({ kind: "audio", architecture: "audiocpp", family: "kokoro_tts", quant: "Q8_0" });
+    expect(badges.map((b) => b.label)).toEqual(["audio.cpp model", "kokoro_tts", "Q8_0"]);
+    expect(badges.slice(0, 2).every((b) => badgeClass(b) !== "")).toBe(true);
+    expect(fileBadges({ kind: "audio" }).map((b) => b.label)).toEqual(["audio.cpp model"]);
+  });
+
+  it("tells a projector that hears from one that sees", () => {
+    expect(fileBadges({ kind: "projector", audio: true })[0]).toMatchObject({ key: "audio_in", label: "Audio projector" });
+    expect(fileBadges({ kind: "projector", audio: true, vision: true })[0]).toMatchObject({ key: "vision", label: "Vision and audio projector" });
+    expect(fileBadges({ kind: "projector", vision: true })[0].label).toBe("Vision projector");
+    expect(fileBadges({ kind: "projector" })[0].label).toBe("Vision projector");
+  });
+
+  it("lists a speech model's capability and features", () => {
+    const badges = listCapabilityBadges({
+      info: {
+        engine: "audiocpp_server",
+        capabilities: ["audio_speech"],
+        features: [
+          { key: "backend", label: "Vulkan" },
+          { key: "family", label: "kokoro_tts" },
+          { key: "voice", label: "Voice af_heart" },
+        ],
+      },
+    });
+    expect(badges.map((b) => b.label)).toEqual(["Speech", "Vulkan", "kokoro_tts", "Voice af_heart"]);
+    expect(badges.every((b) => badgeClass(b) !== "")).toBe(true);
+  });
+
+  it("shows audio input on a chat model whose projector hears", () => {
+    const badges = listCapabilityBadges({
+      info: { engine: "llama-server", context: 8192, features: [{ key: "audio_in", label: "Audio input" }] },
+    });
+    expect(badges.map((b) => b.label)).toEqual(["Audio input", "8K"]);
   });
 });
