@@ -92,6 +92,8 @@ func (s *Server) handleAPIDownloads(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, apiDownloads{Reason: downloadsDisabled, Jobs: []modeldl.Job{}, Files: []apiLocalFile{}})
 		return
 	}
+	// Before the files, so that a job reported as done has its file listed.
+	jobs := m.Jobs()
 	files, err := m.Files()
 	if err != nil {
 		s.downloadError(w, r, err)
@@ -99,7 +101,7 @@ func (s *Server) handleAPIDownloads(w http.ResponseWriter, r *http.Request) {
 	}
 	out := apiDownloads{
 		Enabled: true, Dir: m.Dir(), HasToken: m.HasToken(), CanAdd: s.configEditor.Load() != nil,
-		Jobs: m.Jobs(), Files: make([]apiLocalFile, 0, len(files)),
+		Jobs: jobs, Files: make([]apiLocalFile, 0, len(files)),
 	}
 	if free, ok := m.FreeBytes(); ok {
 		out.FreeBytes = &free
