@@ -289,6 +289,11 @@ Files: `internal/gguf/gguf.go`, `internal/modelinfo/file.go`,
 
 This file and the fork notice at the top of `README.md`.
 
+`AGENTS.md` is the fork's own: work is tracked in this repository's issues, and
+it says what a session leaves behind and what waits for the owner. Upstream's
+technical rules are kept. On a rebase, keep the fork's version and carry over
+new technical rules from upstream's.
+
 ## Adaptations made in the 2026-12-12 rebase
 
 - Upstream moved routes to a grant-based router (`rt.handleFunc(path, grant, h)`,
