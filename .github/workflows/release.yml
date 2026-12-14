@@ -68,6 +68,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   trigger-tap-update:
+    # The Homebrew tap is upstream's.
+    if: github.repository == 'mostlygeek/llama-swap'
     runs-on: ubuntu-latest
     needs: goreleaser
     steps:
