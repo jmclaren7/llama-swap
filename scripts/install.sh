@@ -1,10 +1,18 @@
 #!/bin/sh
-# This script installs llama-swap on Linux.
+# This script installs this fork of llama-swap on Linux, or updates it.
 # It detects the current operating system architecture and installs the appropriate version of llama-swap.
+#
+# Settings, as environment variables:
+#   LLAMA_SWAP_DEFAULT_ADDRESS  address the service listens on (127.0.0.1:8080)
+#   LLAMA_SWAP_VERSION          release to install, such as v282-fork.6 (the latest)
+#   LLAMA_SWAP_REPO             GitHub repository to install from
 
 set -eu
 
 LLAMA_SWAP_DEFAULT_ADDRESS=${LLAMA_SWAP_DEFAULT_ADDRESS:-"127.0.0.1:8080"}
+LLAMA_SWAP_REPO=${LLAMA_SWAP_REPO:-"jmclaren7/llama-swap"}
+LLAMA_SWAP_VERSION=${LLAMA_SWAP_VERSION:-"latest"}
+DATA_DIR=/usr/share/llama-swap
 
 red="$( (/usr/bin/tput bold || :; /usr/bin/tput setaf 1 || :) 2>&-)"
 plain="$( (/usr/bin/tput sgr0 || :) 2>&-)"
@@ -67,31 +75,53 @@ download_binary() {
     TMPDIR=$(mktemp -d)
     trap 'rm -rf "${TMPDIR}"' EXIT INT TERM HUP
     PYTHON_SCRIPT=$(cat <<EOF
-import os
+import hashlib
 import json
+import os
 import sys
+import urllib.error
 import urllib.request
 
 ASSET_NAME = "${ASSET_NAME}"
+REPO = "${LLAMA_SWAP_REPO}"
+VERSION = "${LLAMA_SWAP_VERSION}"
 
-with urllib.request.urlopen("https://api.github.com/repos/mostlygeek/llama-swap/releases/latest") as resp:
-    data = json.load(resp)
-    for asset in data.get("assets", []):
-        if ASSET_NAME in asset.get("name", ""):
-            url = asset["browser_download_url"]
-            break
-    else:
-        print("ERROR: Matching asset not found.", file=sys.stderr)
-        exit(1)
 
-print("Downloading:", url, file=sys.stderr)
+def fail(message):
+    print("ERROR:", message, file=sys.stderr)
+    sys.exit(1)
+
+
+release = "latest" if VERSION == "latest" else "tags/" + VERSION
+try:
+    with urllib.request.urlopen(f"https://api.github.com/repos/{REPO}/releases/{release}") as resp:
+        data = json.load(resp)
+except urllib.error.HTTPError as e:
+    fail(f"could not read release {VERSION} of {REPO}: {e}")
+
+urls = {a["name"]: a["browser_download_url"] for a in data.get("assets", [])}
+name = next((n for n in urls if n.endswith(f"_{ASSET_NAME}.tar.gz")), None)
+if name is None:
+    fail(f"release {data['tag_name']} has no build for {ASSET_NAME}, see https://github.com/{REPO}/releases")
+sums = next((u for n, u in urls.items() if n.endswith("checksums.txt")), None)
+if sums is None:
+    fail(f"release {data['tag_name']} has no checksums.txt to check the download against")
+
+print("Downloading:", urls[name], file=sys.stderr)
 output_path = os.path.join("${TMPDIR}", "llama-swap.tar.gz")
-urllib.request.urlretrieve(url, output_path)
+urllib.request.urlretrieve(urls[name], output_path)
+
+with urllib.request.urlopen(sums) as resp:
+    want = dict(reversed(line.split()) for line in resp.read().decode().splitlines() if line.strip())
+with open(output_path, "rb") as f:
+    got = hashlib.sha256(f.read()).hexdigest()
+if want.get(name) != got:
+    fail(f"the checksum of {name} does not match checksums.txt; nothing was installed")
 print(output_path)
 EOF
 )
 
-    TARFILE=$(python3 -c "$PYTHON_SCRIPT")
+    TARFILE=$(python3 -c "$PYTHON_SCRIPT") || exit 1
     if [ ! -f "$TARFILE" ]; then
         error "Failed to download binary."
     fi
@@ -104,8 +134,10 @@ download_binary
 configure_systemd() {
     if ! id llama-swap >/dev/null 2>&1; then
         status "Creating llama-swap user..."
-        $SUDO useradd -r -s /bin/false -U -m -d /usr/share/llama-swap llama-swap
+        $SUDO useradd -r -s /bin/false -U -m -d "$DATA_DIR" llama-swap
     fi
+    # The web UI downloads model files here.
+    $SUDO install -d -o llama-swap -g llama-swap -m 775 "$DATA_DIR/models"
     if getent group render >/dev/null 2>&1; then
         status "Adding llama-swap user to render group..."
         $SUDO usermod -a -G render llama-swap
@@ -122,9 +154,9 @@ configure_systemd() {
     status "Adding current user to llama-swap group..."
     $SUDO usermod -a -G llama-swap "$(whoami)"
 
-    if [ ! -f "/usr/share/llama-swap/config.yaml" ]; then
+    if [ ! -f "$DATA_DIR/config.yaml" ]; then
         status "Creating default config.yaml..."
-        cat <<EOF | $SUDO -u llama-swap tee /usr/share/llama-swap/config.yaml >/dev/null
+        cat <<EOF | $SUDO tee "$DATA_DIR/config.yaml" >/dev/null
 # default 15s likely to fail for default models due to downloading models
 healthCheckTimeout: 60
 
@@ -149,10 +181,17 @@ models:
         -hf bartowski/SmolLM2-135M-Instruct-GGUF:Q4_K_M
     cmdStop: docker stop smollm2
 EOF
+        $SUDO chown llama-swap:llama-swap "$DATA_DIR/config.yaml"
+    fi
+
+    UNIT=/etc/systemd/system/llama-swap.service
+    if [ -f "$UNIT" ]; then
+        status "Keeping the old service file as $UNIT.old"
+        $SUDO cp "$UNIT" "$UNIT.old"
     fi
 
     status "Creating llama-swap systemd service..."
-    cat <<EOF | $SUDO tee /etc/systemd/system/llama-swap.service >/dev/null
+    cat <<EOF | $SUDO tee "$UNIT" >/dev/null
 [Unit]
 Description=llama-swap
 After=network.target
@@ -162,7 +201,9 @@ User=llama-swap
 Group=llama-swap
 
 # set this to match your environment
-ExecStart=/usr/local/bin/llama-swap --config /usr/share/llama-swap/config.yaml --watch-config -listen ${LLAMA_SWAP_DEFAULT_ADDRESS}
+#   --edit-config  lets the web UI change the config file
+#   --models-dir   lets the web UI download model files there, and delete them
+ExecStart=/usr/local/bin/llama-swap --config $DATA_DIR/config.yaml --watch-config --edit-config --models-dir $DATA_DIR/models --listen ${LLAMA_SWAP_DEFAULT_ADDRESS}
 
 Restart=on-failure
 RestartSec=3
@@ -196,8 +237,12 @@ if available systemctl; then
 fi
 
 install_success() {
-    status "The llama-swap API is now available at http://${LLAMA_SWAP_DEFAULT_ADDRESS}"
-    status 'Customize the config file at /usr/share/llama-swap/config.yaml.'
+    status "The llama-swap API and web UI are now available at http://${LLAMA_SWAP_DEFAULT_ADDRESS}"
+    case "$LLAMA_SWAP_DEFAULT_ADDRESS" in
+        127.*|localhost:*) ;;
+        *) warning "Anyone who can reach ${LLAMA_SWAP_DEFAULT_ADDRESS} can change the configuration. Set apiKeys in the config file, or limit access with a firewall." ;;
+    esac
+    status "Customize the config file at $DATA_DIR/config.yaml."
     status 'Install complete.'
 }
 
