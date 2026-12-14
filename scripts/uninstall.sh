@@ -38,24 +38,33 @@ if available llama-swap; then
     $SUDO rm $(which llama-swap)
 fi
 
-if [ -f "/usr/share/llama-swap/config.yaml" ]; then
+confirm() {
     while true; do
-        printf "Delete config.yaml (/usr/share/llama-swap/config.yaml)? [y/N] " >&2
-        read answer
+        printf "%s [y/N] " "$1" >&2
+        read -r answer || return 1
         case "$answer" in
-            [Yy]* ) 
-                $SUDO rm -r /usr/share/llama-swap
-                break
-                ;;
-            [Nn]* | "" ) 
-                break
-                ;;
-            * ) 
-                echo "Invalid input. Please enter y or n."
-                ;;
+            [Yy]* ) return 0 ;;
+            [Nn]* | "" ) return 1 ;;
+            * ) echo "Invalid input. Please enter y or n." ;;
         esac
     done
+}
+
+if [ -f /usr/share/llama-swap/config.yaml ] && confirm "Delete config.yaml (/usr/share/llama-swap/config.yaml)?"; then
+    $SUDO rm /usr/share/llama-swap/config.yaml
 fi
+
+# Asked for separately: these can be many gigabytes of downloads.
+if [ -d /usr/share/llama-swap/models ] && [ -n "$($SUDO ls -A /usr/share/llama-swap/models)" ]; then
+    size="$($SUDO du -sh /usr/share/llama-swap/models | cut -f1)"
+    if confirm "Delete the downloaded models (/usr/share/llama-swap/models, $size)?"; then
+        $SUDO rm -r /usr/share/llama-swap/models
+    fi
+fi
+
+# rmdir leaves a directory alone when anything is still in it.
+$SUDO rmdir /usr/share/llama-swap/models 2>/dev/null || :
+$SUDO rmdir /usr/share/llama-swap 2>/dev/null || status "Kept /usr/share/llama-swap, which still has files in it."
 
 if id llama-swap >/dev/null 2>&1; then
     status "Removing llama-swap user..."

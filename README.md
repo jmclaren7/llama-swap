@@ -1,12 +1,47 @@
 > [!NOTE]
-> This is a fork of [mostlygeek/llama-swap](https://github.com/mostlygeek/llama-swap). See [FORK.md](FORK.md) for what it changes and how it tracks upstream.
+> This is a fork of [mostlygeek/llama-swap](https://github.com/mostlygeek/llama-swap). It is not made or supported by the upstream project, so please report problems [here](https://github.com/jmclaren7/llama-swap/issues).
 
 ![llama-swap header image](docs/assets/hero5.webp)
-![GitHub Downloads (all assets, all releases)](https://img.shields.io/github/downloads/mostlygeek/llama-swap/total)
-![GitHub Actions Workflow Status](https://img.shields.io/github/actions/workflow/status/mostlygeek/llama-swap/go-ci.yml)
-![GitHub Repo stars](https://img.shields.io/github/stars/mostlygeek/llama-swap)
 
-# llama-swap
+# llama-swap, with a dashboard that sets things up
+
+Upstream llama-swap serves many models from one address and is set up by editing a config file. This fork lets you do that setup in the web UI. A config written for upstream works here unchanged.
+
+What it adds:
+
+- **Download models** from Hugging Face, with resume and checksum checks, and add them to the config.
+- **Change a model's settings** in a form: context size, GPU layers, speculative decoding, sampling, idle unload, and many more. You see the config text before it is written, and your comments and formatting stay.
+- **Image, speech and vision models:** their own options for stable-diffusion.cpp and audio.cpp, and a picker for vision projectors.
+- **See what a model is before loading it:** size, quantization, context, mixture of experts, backend.
+- **Know which address to use:** LAN and Tailscale URLs for the server, ready to copy.
+
+[FORK.md](FORK.md) lists every change, and the [issues](https://github.com/jmclaren7/llama-swap/issues) say what is planned.
+
+## Install this fork
+
+On Linux with systemd:
+
+```shell
+curl -fsSL https://raw.githubusercontent.com/jmclaren7/llama-swap/main/scripts/install.sh | sh
+```
+
+This installs the latest release, checks its checksum, and starts a service at <http://127.0.0.1:8080>. The web UI may edit the config and download models. Run it again to update. The config is `/usr/share/llama-swap/config.yaml`.
+
+To use it from other machines, choose the address. Anyone who can reach it can then change the configuration, so set `apiKeys` in the config or limit access with a firewall:
+
+```shell
+curl -fsSL https://raw.githubusercontent.com/jmclaren7/llama-swap/main/scripts/install.sh | LLAMA_SWAP_DEFAULT_ADDRESS=0.0.0.0:8080 sh
+```
+
+To run a [release binary](https://github.com/jmclaren7/llama-swap/releases) yourself, turn the dashboard's editing on with two flags:
+
+```shell
+llama-swap --config config.yaml --watch-config --edit-config --models-dir /path/to/models
+```
+
+The rest of this page is upstream's.
+
+# About llama-swap
 
 Run multiple generative AI models on your machine and hot-swap between them on demand. llama-swap works with any OpenAI and Anthropic API compatible server and is used by thousands of people to power their local AI workflows.
 
@@ -97,6 +132,9 @@ One binary and one config file give you a web interface at `/ui/`. Swap compatib
 </details>
 
 ## Installation
+
+> [!IMPORTANT]
+> The Docker images and the Homebrew, MacPorts and WinGet packages below are upstream's and do not contain this fork's features. To get those, see [Install this fork](#install-this-fork).
 
 llama-swap can be installed in multiple ways
 
@@ -286,12 +324,12 @@ C:\> winget upgrade llama-swap
 
 ### Pre-built Binaries
 
-Binaries are available on the [release](https://github.com/mostlygeek/llama-swap/releases) page for Linux, Mac, Windows and FreeBSD.
+Binaries are available on the [release](https://github.com/jmclaren7/llama-swap/releases) page.
 
 ### Building from source
 
 1. Building requires Go and Node.js (for UI).
-1. `git clone https://github.com/mostlygeek/llama-swap.git`
+1. `git clone https://github.com/jmclaren7/llama-swap.git`
 1. `make clean` then `make` to build a binary for the platform you are building on
    - `make all` builds macOS (arm64), Linux (arm64 + amd64), Windows (amd64) and FreeBSD (amd64) plus the test responder
    - `make mac`, `make linux`, `make windows` or `make freebsd` builds one OS, `make darwin-arm64`, `make linux-amd64`, `make windows-amd64`, ... builds one architecture
