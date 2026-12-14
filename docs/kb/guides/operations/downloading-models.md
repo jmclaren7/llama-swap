@@ -83,6 +83,8 @@ adding `Qwen3-0.6B-Q8_0.gguf` writes this directly below it, in the same file:
     ttl: 600
 ```
 
+What happens in a copy:
+
 - **Copied as written:** the `cmd` with its macros and arguments, and every
   other key, comments included.
 - **Swapped:** the value of the cmd's `-m` or `--model` argument.
@@ -144,6 +146,33 @@ none) replace what the copied model has.
   After a restart, start the download again to resume it.
 - **Config reloads do not interrupt it.**
 
+## The first model
+
+There is nothing to copy in a new config, so the first model starts from a
+`llama-server` found on the machine: beside llama-swap, on the `PATH` of the
+account it runs as, or in the usual places such as `/usr/local/bin`. **Start
+from** lists what was found, also later, when you want a model without another
+one's settings. The block looks like this, with the options you choose added:
+
+```yaml
+models:
+  "qwen3-0.6b-q8_0":
+    name: "Qwen3-0.6B-Q8_0"
+    description: "Added from the web UI on 2026-12-14."
+    cmd: |
+      /usr/local/bin/llama-server --host 127.0.0.1 --port ${PORT}
+      -m /srv/models/Qwen3-0.6B-Q8_0.gguf
+```
+
+You do not need a config file to begin with. When `-edit-config` is on and the
+`-config` file does not exist, llama-swap creates an empty one; its directory
+has to exist. Only the server's path and the model's file are filled in, so the
+API still cannot run a command of the caller's choosing. Over the API, name a
+path from the draft's `servers` in `server`, in place of `from`.
+
+With capacity routing and one pool, the capacity is estimated from the file
+size. The context takes more on top, so check it against what the model uses.
+
 ## What goes wrong
 
 - **`403` or "Downloads are off":** llama-swap was started without
@@ -164,6 +193,11 @@ none) replace what the copied model has.
 - **No "Add to config" button:** llama-swap runs without `-edit-config`, the
   file is unfinished or already used by a model, or it is a later part of a
   split GGUF or a vision projector.
+- **"llama-server was not found on this machine":** there is no model to copy
+  and no server to start a new one with. Install
+  [llama.cpp](https://github.com/ggml-org/llama.cpp/releases) and put
+  `llama-server` on the `PATH` of the account llama-swap runs as. A service
+  often has a shorter `PATH` than your shell.
 - **"No model in the configuration can be copied":** a model can be copied
   when it is written as a block of keys under its ID and its `cmd` has a `-m`
   or `--model` argument without quotes. Write the first model by hand. An

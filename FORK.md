@@ -113,6 +113,29 @@ Files: `internal/gguf/`, `internal/modelinfo/`, `internal/modeldl/hub.go`
 `ui/src/routes/ModelsDash.svelte`, `ui/src/routes/ModelDetail.svelte`,
 `ui/src/routes/Downloads.svelte`, `docs/kb/guides/operations/model-badges.md`.
 
+### Start without a config and add the first model
+
+With `-edit-config`, a `-config` file that does not exist is created empty.
+Adding a model used to need another one to copy. Now the add-model panel also
+offers the `llama-server` programs found on the machine, and is ready to save
+with one of them when there is nothing to copy. The new block comes from a
+fixed template and goes through the same changes and checks as a copy. `POST
+/api/config/models[/draft]` takes `server`, which has to be one of the paths
+the draft lists in `servers`.
+
+Rationale: somebody who just installed this should get to a running model
+without writing YAML.
+
+Files: `internal/engines/find.go`, `internal/engines/find_test.go`,
+`internal/configedit/newmodel.go`, `internal/configedit/newmodel_test.go`,
+`internal/configedit/addmodel.go`, `internal/server/newmodel.go`,
+`internal/server/newmodel_test.go`, `internal/server/addmodel.go`,
+`llama-swap.go`, `ui/src/lib/downloadsApi.ts`,
+`ui/src/lib/downloadsApi.test.ts`,
+`ui/src/components/downloads/AddModelPanel.svelte`,
+`ui/src/routes/ModelsDash.svelte`,
+`docs/kb/guides/operations/downloading-models.md`.
+
 ### Keep discovered capabilities when a model's port changes
 
 `capcompat.LocalKey` no longer hashes the port a `${PORT}` macro was filled
