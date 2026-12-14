@@ -1,6 +1,6 @@
 <script lang="ts">
   import { link } from "svelte-spa-router";
-  import { FerrisWheel, Boxes, Activity, Cat, ScrollText, Gauge, Cpu, Sun, Moon, Monitor, ChevronRight, Settings, CircleQuestionMark, Network, Globe, Download } from "@lucide/svelte";
+  import { FerrisWheel, Boxes, Activity, Cat, ScrollText, Gauge, Cpu, Sun, Moon, Monitor, ChevronRight, Settings, CircleQuestionMark, Network, Globe, Download, Cog } from "@lucide/svelte";
   import * as Sidebar from "$lib/components/ui/sidebar/index.js";
   import * as Collapsible from "$lib/components/ui/collapsible/index.js";
   import { Button } from "$lib/components/ui/button/index.js";
@@ -423,6 +423,17 @@
                 <a href="/downloads" use:link {...props}>
                   <Download />
                   <span>Downloads</span>
+                </a>
+              {/snippet}
+            </Sidebar.MenuButton>
+          </Sidebar.MenuItem>
+
+          <Sidebar.MenuItem>
+            <Sidebar.MenuButton isActive={isActive("/engines", $currentRoute)} tooltipContent="Engines">
+              {#snippet child({ props })}
+                <a href="/engines" use:link {...props}>
+                  <Cog />
+                  <span>Engines</span>
                 </a>
               {/snippet}
             </Sidebar.MenuButton>

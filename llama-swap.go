@@ -22,6 +22,7 @@ import (
 	"github.com/mostlygeek/llama-swap/internal/config"
 	"github.com/mostlygeek/llama-swap/internal/configedit"
 	"github.com/mostlygeek/llama-swap/internal/docagent"
+	"github.com/mostlygeek/llama-swap/internal/engines"
 	"github.com/mostlygeek/llama-swap/internal/event"
 	"github.com/mostlygeek/llama-swap/internal/hw"
 	"github.com/mostlygeek/llama-swap/internal/logmon"
@@ -176,6 +177,7 @@ func main() {
 	flagWatchConfig := flag.Bool("watch-config", false, "reload config on file change")
 	flagEditConfig := flag.Bool("edit-config", false, "let the API and web UI change the config files")
 	flagModelsDir := flag.String("models-dir", "", "directory the API and web UI may download model files into, and delete them from")
+	flagEnginesDir := flag.String("engines-dir", "", "directory the API and web UI may install llama.cpp builds into, and delete them from")
 	flagValidate := flag.Bool("validate", false, "validate the config file and exit (without starting the server)")
 	flag.Parse()
 
@@ -347,6 +349,20 @@ func main() {
 		proxyLog.Infof("model downloads go to %s", downloads.Dir())
 	}
 
+	var engineInstalls *engines.Manager
+	if *flagEnginesDir != "" {
+		engineInstalls, err = engines.New(*flagEnginesDir, engines.NewReleases())
+		if err != nil {
+			slog.Error("invalid -engines-dir", "error", err)
+			initialStore.Close()
+			os.Exit(1)
+		}
+		engineInstalls.Logf = proxyLog.Infof
+		defer engineInstalls.Close()
+		initialSrv.SetEngines(engineInstalls)
+		proxyLog.Infof("llama.cpp builds go to %s", engineInstalls.Dir())
+	}
+
 	var configEditor *configedit.Editor
 	if *flagEditConfig {
 		configEditor = &configedit.Editor{ConfigPath: *flagConfig, ConfigDir: *flagConfigDir, Watching: *flagWatchConfig}
@@ -466,6 +482,9 @@ func main() {
 		newSrv.SetNetInfo(netReporter)
 		if downloads != nil {
 			newSrv.SetDownloads(downloads)
+		}
+		if engineInstalls != nil {
+			newSrv.SetEngines(engineInstalls)
 		}
 		if configEditor != nil {
 			newSrv.SetConfigEditor(configEditor)
