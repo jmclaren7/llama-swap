@@ -147,6 +147,20 @@ routine. This one is a candidate to send upstream.
 
 Files: `internal/capcompat/service.go`, `internal/capcompat/service_test.go`.
 
+### Hardware page: memory of AMD APUs
+
+An AMD APU was reported with only the memory reserved for it at boot, as
+dedicated memory: 2 GiB on a machine whose GPU can use 102. It is now shared
+system memory, with the reserved part and what the driver may map added up and
+the reserved part given as `reserved_bytes`. This is what the performance
+monitor already counted. An NVIDIA card whose driver does not answer is
+reported with unknown memory, not as sharing system memory. A candidate to send
+upstream.
+
+Files: `internal/hw/apu_linux.go`, `internal/hw/apu_linux_test.go`,
+`internal/hw/types.go`, `internal/hw/detect.go`, `internal/hw/detect_linux.go`,
+`internal/hw/README.md`, `ui/src/lib/types.ts`, `ui/src/routes/Hardware.svelte`.
+
 ### Change a model's settings, add variants and remove a model
 
 With `-edit-config`, `GET`/`PUT`/`DELETE /api/config/models/{model...}` read,

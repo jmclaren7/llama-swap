@@ -178,6 +178,10 @@ func mergeAccelerator(dst *Accelerator, src Accelerator) {
 	if dst.Architecture == nil {
 		dst.Architecture = src.Architecture
 	}
+	if src.Memory.ReservedBytes != nil {
+		// A vendor tool that took the reserved part for all there is.
+		dst.Memory = src.Memory
+	}
 	if dst.Memory.Kind == "" || dst.Memory.Kind == "unknown" {
 		dst.Memory.Kind = src.Memory.Kind
 	}
