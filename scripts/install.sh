@@ -154,6 +154,16 @@ configure_systemd() {
     status "Adding current user to llama-swap group..."
     $SUDO usermod -a -G llama-swap "$(whoami)"
 
+    if [ ! -f "$DATA_DIR/config.yaml" ]; then
+        status "Creating an empty config.yaml..."
+        cat <<EOF | $SUDO tee "$DATA_DIR/config.yaml" >/dev/null
+# Add models on the Downloads page of the web UI, or write them here.
+# https://github.com/mostlygeek/llama-swap/blob/main/docs/config.example.yaml
+models: {}
+EOF
+        $SUDO chown llama-swap:llama-swap "$DATA_DIR/config.yaml"
+    fi
+
     UNIT=/etc/systemd/system/llama-swap.service
     if [ -f "$UNIT" ]; then
         status "Keeping the old service file as $UNIT.old"
