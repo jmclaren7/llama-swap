@@ -5,8 +5,9 @@ small set of dashboard features for running a single home-lab instance: editing
 model aliases from the web UI, a Network page showing which URLs (LAN and
 Tailscale) clients can use to reach the server, a Downloads page that
 fetches model files from Hugging Face and adds them to the config, a Settings
-tab that changes a model's options and vision projector, and badges that say
-what a model is before it is loaded. Everything else follows upstream; the fork is rebased onto upstream's `main` regularly, and each fork
+tab that changes a model's options and vision projector, badges that say
+what a model is before it is loaded, and the same for image models served by
+stable-diffusion.cpp. Everything else follows upstream; the fork is rebased onto upstream's `main` regularly, and each fork
 change is kept as one commit on top of it.
 
 - Upstream: https://github.com/mostlygeek/llama-swap
@@ -186,6 +187,44 @@ Files: `internal/modelinfo/file.go`, `internal/modelinfo/model.go`,
 `ui/src/components/downloads/AddModelPanel.svelte`,
 `ui/src/routes/Downloads.svelte`,
 `docs/kb/guides/configuration/editing-models.md`,
+`docs/kb/guides/operations/downloading-models.md`.
+
+### Image models: badges, options and files for sd-server
+
+llama-swap already proxies the image endpoints and has an image playground,
+but the fork's model badges and Settings tab read only llama-server's
+arguments, so a model served by stable-diffusion.cpp's `sd-server` showed
+nothing and could not be tuned or copied. Now a `cmd` that runs `sd-server`
+is described as an image model: its diffusion model, VAE and text encoder,
+its backend and steps. The options catalog has a second set for `sd-server`
+(keys start with `sd-`), each model takes only its own server's options,
+and `components` on `PUT /api/config/models/{model...}` and `POST
+/api/config/models[/draft]` set the VAE, text encoder and other component
+files from the models directory, the way `projector` does. `--diffusion-model`
+counts as the model file, so another quant can be added as a copy.
+
+The files of such models carry almost no metadata (the text encoder GGUF
+tested has none), so nothing is inferred from them beyond the architecture
+names converters write into diffusion GGUFs, and the component lists are
+not filtered by fit.
+
+Rationale: run and tune image models (MiniMax H3 Image) from the same UI.
+
+Files: `internal/modelinfo/file.go`, `internal/modelinfo/model.go`,
+`internal/modelinfo/options.go`, `internal/modelinfo/modelinfo_test.go`,
+`internal/configedit/cmdedit.go`, `internal/configedit/editmodel.go`,
+`internal/configedit/addmodel.go`, `internal/configedit/editmodel_test.go`,
+`internal/server/components.go`, `internal/server/components_test.go`,
+`internal/server/editmodel.go`, `internal/server/addmodel.go`,
+`ui/src/lib/configApi.ts`, `ui/src/lib/configApi.test.ts`,
+`ui/src/lib/downloadsApi.ts`, `ui/src/lib/types.ts`,
+`ui/src/lib/capabilities.ts`, `ui/src/lib/capabilities.test.ts`,
+`ui/src/components/model/ComponentFields.svelte`,
+`ui/src/components/model/ModelSettingsTab.svelte`,
+`ui/src/components/model/ModelDetailsTab.svelte`,
+`ui/src/components/downloads/AddModelPanel.svelte`,
+`docs/kb/guides/configuration/editing-models.md`,
+`docs/kb/guides/operations/model-badges.md`,
 `docs/kb/guides/operations/downloading-models.md`.
 
 ### Small UI changes

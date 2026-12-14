@@ -265,6 +265,73 @@ func checkProjectorArg(arg *string) error {
 	return nil
 }
 
+// engineOf names the server a loaded cmd runs. A server the catalog does not
+// know is edited with llama-server's options, as every model once was.
+func engineOf(cmd string) string {
+	if engine := modelinfo.ParseCmd(cmd).Engine(); engine != "" {
+		return engine
+	}
+	return modelinfo.EngineLlama
+}
+
+// checkFileArguments refuses a projector or components the model's server
+// does not take, and paths that are not safe in a cmd.
+func checkFileArguments(engine string, projector *string, components map[string]string) error {
+	if err := checkProjectorArg(projector); err != nil {
+		return err
+	}
+	if projector != nil && *projector != "" && engine == modelinfo.EngineSD {
+		return fmt.Errorf("%w: a vision projector is a llama-server argument; an image model takes a text encoder instead", ErrInvalidModel)
+	}
+	for role, path := range components {
+		r, ok := modelinfo.FindComponentRole(role)
+		if !ok {
+			return fmt.Errorf("%w: %q is not a file an image model loads", ErrInvalidModel, role)
+		}
+		if engine != modelinfo.EngineSD {
+			return fmt.Errorf("%w: a %s belongs to an image model, and this model runs %s", ErrInvalidModel, r.Label, engine)
+		}
+		if path != "" && !modelArgValue.MatchString(path) {
+			return fmt.Errorf("%w: the path %q of the %s has characters that are not safe in a cmd; rename the file", ErrInvalidModel, path, r.Label)
+		}
+	}
+	return nil
+}
+
+// setCmdComponents sets an image model's component files in its cmd.
+func setCmdComponents(lines []string, style yaml.Style, components map[string]string) ([]string, error) {
+	roles := make([]string, 0, len(components))
+	for role := range components {
+		roles = append(roles, role)
+	}
+	sort.Strings(roles)
+	for _, role := range roles {
+		r, _ := modelinfo.FindComponentRole(role)
+		var err error
+		if lines, err = setCmdArgument(lines, style, r.Flags, components[role]); err != nil {
+			return nil, err
+		}
+	}
+	return lines, nil
+}
+
+// checkComponents confirms that a loaded cmd has, or no longer has, the
+// components an edit set.
+func checkComponents(cmd string, components map[string]string) error {
+	args := modelinfo.ParseCmd(cmd)
+	for role, want := range components {
+		r, _ := modelinfo.FindComponentRole(role)
+		_, set := args.Value(r.Flags...)
+		switch {
+		case want == "" && set:
+			return fmt.Errorf("the cmd still loads a %s after the edit; a macro in the cmd names it, so take it out of the macro", r.Label)
+		case want != "" && !set:
+			return fmt.Errorf("the cmd does not load the %s after the edit", r.Label)
+		}
+	}
+	return nil
+}
+
 // checkOptions confirms that a loaded cmd has the options the way they were
 // asked for. It is what catches an argument a macro sets after the edit.
 func checkOptions(cmd string, values map[string]string) error {
@@ -288,8 +355,9 @@ func checkOptions(cmd string, values map[string]string) error {
 	return nil
 }
 
-// normalizeOptions checks option values against the catalog.
-func normalizeOptions(values map[string]string) (map[string]string, error) {
+// normalizeOptions checks option values against the catalog of the server
+// the model runs.
+func normalizeOptions(values map[string]string, engine string) (map[string]string, error) {
 	if len(values) == 0 {
 		return nil, nil
 	}
@@ -298,6 +366,9 @@ func normalizeOptions(values map[string]string) (map[string]string, error) {
 		o, ok := modelinfo.FindOption(key)
 		if !ok {
 			return nil, fmt.Errorf("%w: %q is not an option that can be set", ErrInvalidModel, key)
+		}
+		if o.EngineName() != engine {
+			return nil, fmt.Errorf("%w: %s is an option of %s, and this model runs %s", ErrInvalidModel, o.Label, o.EngineName(), engine)
 		}
 		if strings.TrimSpace(value) == "" {
 			out[key] = ""

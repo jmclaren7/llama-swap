@@ -23,6 +23,24 @@ export interface ModelOption {
   default?: string;
   /** The file feature this option is about. */
   for?: string;
+  /** The server the option belongs to; absent for llama-server. */
+  engine?: string;
+}
+
+/** One kind of file an image model loads beside its diffusion model, and the file its cmd names. */
+export interface ComponentSlot {
+  role: string;
+  label: string;
+  /** The file the cmd names, as a full path; "" for none. */
+  path: string;
+  /** That file relative to the models directory; "" for none or one from elsewhere. */
+  current: string;
+}
+
+/** A file in the models directory a component slot can be set to. */
+export interface ComponentFile {
+  file: string;
+  size: number;
 }
 
 export interface ModelCapacity {
@@ -65,6 +83,12 @@ export interface ModelSettings {
   projector: string;
   /** Absent when llama-swap runs without -models-dir, where a projector is picked from. */
   projectors?: ModelProjectors;
+  /** The server the cmd runs, which decides the options it takes. */
+  engine: string;
+  /** Set for an image model: the files it loads beside its diffusion model. */
+  component_slots?: ComponentSlot[];
+  /** The files a slot can be set to. Absent without -models-dir. */
+  component_files?: ComponentFile[];
 }
 
 /** Fields left out stay as they are in the config. */
@@ -76,6 +100,8 @@ export interface ModelUpdate {
   options?: Record<string, string>;
   /** A projector file relative to the models directory; "" takes the projector out. */
   projector?: string;
+  /** An image model's files by role, relative to the models directory; "" takes one out. */
+  components?: Record<string, string>;
 }
 
 export interface ModelChange {
@@ -209,4 +235,30 @@ export function projectorBase(projector: string, current: string): string {
 /** Whether a field value is a projector outside the models directory, which can be kept but not picked. */
 export function isOutsideProjector(value: string, choices: ProjectorChoice[]): boolean {
   return value !== "" && !choices.some((c) => c.file === value);
+}
+
+export const imageEngine = "sd-server";
+
+/** The options of one server. An option without an engine is llama-server's. */
+export function optionsForEngine(options: ModelOption[], engine: string | undefined): ModelOption[] {
+  const wanted = engine === imageEngine ? imageEngine : "llama-server";
+  return options.filter((o) => (o.engine ?? "llama-server") === wanted);
+}
+
+/**
+ * What the component fields start from, by role: the file in the models
+ * directory, else the full path of one from somewhere else, else "".
+ */
+export function componentBase(slots: ComponentSlot[]): Record<string, string> {
+  return Object.fromEntries(slots.map((slot) => [slot.role, slot.current || slot.path || ""]));
+}
+
+/** The components to send: only the roles whose file differs from what the cmd names. */
+export function componentChanges(base: Record<string, string>, values: Record<string, string>): Record<string, string> {
+  const changes: Record<string, string> = {};
+  for (const role of Object.keys(base)) {
+    const now = values[role] ?? "";
+    if (now !== base[role]) changes[role] = now;
+  }
+  return changes;
 }

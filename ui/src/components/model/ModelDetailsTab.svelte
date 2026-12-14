@@ -31,7 +31,10 @@
     const add = (label: string, value: string | undefined) => {
       if (value) rows.push([label, value]);
     };
-    add("File", info?.path);
+    const isImage = info?.engine === "sd-server";
+    add("Runs on", isImage ? "sd-server (stable-diffusion.cpp)" : undefined);
+    add(isImage ? "Diffusion model" : "File", info?.path);
+    for (const component of info?.components ?? []) add(component.label, component.path);
     add("Vision projector", info?.projector);
     add("Architecture", file?.architecture);
     add("Parameters", file?.size_label);
