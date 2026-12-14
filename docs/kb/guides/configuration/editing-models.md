@@ -1,8 +1,8 @@
 ---
 title: Changing a model's settings from the web UI and API
-summary: With -edit-config, change a model's name, ttl, capacity and llama-server options, give one file several configurations, and remove a model, without opening the config file.
+summary: With -edit-config, change a model's name, ttl, capacity, llama-server options and vision projector, give one file several configurations, and remove a model, from the web UI or API.
 category: guides
-tags: [edit-config, web-ui, api, models, llama-server, variants, reload]
+tags: [edit-config, web-ui, api, models, llama-server, variants, vision, mmproj, reload]
 config_keys: [models.*.cmd, models.*.ttl, models.*.name, models.*.description, models.*.capacities]
 updated: 2026-12-13
 ---
@@ -19,8 +19,9 @@ llama-swap -config config.yaml -watch-config -edit-config -models-dir /srv/model
 
 In the web UI, open a model and go to **Settings**. The form shows the name,
 description, the idle time before unloading (`ttl`), the capacity in each
-pool, and the llama-server options. Each edit is checked on the server and
-the block as it would be written is shown before **Save** does anything.
+pool, the vision projector, and the llama-server options. Each edit is
+checked on the server and the block as it would be written is shown before
+**Save** does anything.
 
 ## What can be set
 
@@ -32,7 +33,9 @@ context size, slots, the KV cache type, GPU layers, speculative decoding,
 The catalog is the whole of what the editor can put into a `cmd`. Arguments
 that take a path, a URL, a host or a key are not in it, so the API cannot
 make llama-swap read or write other files or open a model's server to the
-network. Anything else is still an edit of the config file.
+network. The one file the editor sets is the vision projector, which is
+picked from the models directory (see below). Anything else is still an edit
+of the config file.
 
 An argument that is already written in the model's `cmd` is changed where it
 stands. One that is not, including one that only a macro supplies, is added
@@ -53,6 +56,47 @@ models:
 
 A capacity whose value changes gets a comment saying it was set by hand. A
 value that stays keeps its line and comment as they were.
+
+## Image input: the vision projector
+
+A model takes images when llama-server loads its vision projector beside it
+(`--mmproj`). The projector is a separate GGUF file. Looking up a repository
+on the **Downloads** page lists it under **Vision projectors**; two
+repositories often use the same file name, so give each a folder.
+
+Once the file is in the models directory, the **Vision projector** field
+lists it, on a model's Settings tab and in the panel that adds a model. Each
+file is marked by how it fits the model:
+
+- **made for this model:** the projector names the same model and projects
+  to the width of its embeddings.
+- **another name:** the width matches, so llama-server loads it, but the two
+  may not have been trained together. A fine-tune usually works with the
+  projector of the model it was made from.
+- **does not fit:** the widths differ and llama-server would refuse to
+  start. It cannot be chosen.
+
+```yaml
+models:
+  qwen4-vision:
+    cmd: |
+      ${server} ${mtp}
+      -m ${models}/Qwen4-35B-A3B-UD-Q6_K-00001-of-00002.gguf
+      --ctx-size 65536
+      --mmproj ${models}/qwen4/mmproj-F16.gguf      # added by the editor
+```
+
+The projector is picked, not typed. A request names a file relative to the
+models directory; the server checks that it is a finished projector file
+that fits, and writes its path with the same directory macro as the model's
+own file. A projector the `cmd` loads from somewhere else is shown and can
+be kept or taken out.
+
+The projector is loaded with the model and takes at least its own size in
+memory, so add that to the model's capacity. The **Vision** group of the
+options holds `--mmproj-offload` and the image token limits. A model added
+as a copy keeps the copied model's projector, unless it cannot fit the new
+file; the panel says when it was left out.
 
 ## Several configurations of one file
 
@@ -76,11 +120,16 @@ curl http://localhost:8080/api/config/options
 curl http://localhost:8080/api/config/models/qwen4-ssd
 curl -X PUT 'http://localhost:8080/api/config/models/qwen4-ssd?dry_run=true' \
   -d '{"ttl": 600, "capacities": {"gtt": 30000}, "options": {"ctx-size": "32768", "lazy-mode": ""}}'
+curl -X PUT http://localhost:8080/api/config/models/qwen4-ssd \
+  -d '{"projector": "qwen4/mmproj-F16.gguf"}'
 curl -X DELETE http://localhost:8080/api/config/models/qwen4-ssd
 ```
 
 A field that is left out stays as it is. An option set to `""` is taken out
-of the `cmd`, which leaves it to llama-server's default. `?dry_run=true`
+of the `cmd`, which leaves it to llama-server's default. `projector` names a
+file relative to the models directory, and `""` takes the projector out.
+`GET` answers with the projector the `cmd` loads and, under `projectors`,
+the files that can be chosen and how each fits. `?dry_run=true`
 runs every check and writes nothing; the answer holds the block before and
 after.
 
@@ -90,6 +139,16 @@ after.
 - **422: an option is still set after the edit.** A macro in the `cmd` sets
   the argument, so taking the model's own line out does not return it to the
   default. Give it a value instead, such as `spec-type: none`.
+- **Image requests fail with "image input is not supported".** The model's
+  `cmd` loads no projector. Choose one in the Vision projector field.
+- **400: the projector does not fit this model.** It projects to another
+  width than the model's embeddings. Download the one from the model's own
+  repository.
+- **404: not a finished vision projector file in the models directory.**
+  The name is not a file there, the download is unfinished, or the file is
+  not a projector. Paths outside the directory are never accepted.
+- **403 when choosing a projector.** llama-swap runs without `-models-dir`.
+  Taking a projector out works without it.
 - **422: to add arguments, write the cmd as a block.** The `cmd` is on one
   line or in quotes. Write it as `cmd: |` with the arguments on the lines
   below.

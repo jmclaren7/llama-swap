@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -64,8 +65,60 @@ type File struct {
 	MTPHead bool `json:"mtp_head,omitempty"`
 	// NgramSize is set when the model has a per-layer n-gram embedding
 	// table, the large tensor --lazy-mode can leave on disk.
-	NgramSize int       `json:"ngram_size,omitempty"`
-	Features  []Feature `json:"features,omitempty"`
+	NgramSize int `json:"ngram_size,omitempty"`
+	// EmbeddingLength is the width of a model's token embeddings. A vision
+	// projector fits a model when it projects to this width.
+	EmbeddingLength int `json:"embedding_length,omitempty"`
+	// ProjectionDim and ProjectorType are set for a projector.
+	ProjectionDim int       `json:"projection_dim,omitempty"`
+	ProjectorType string    `json:"projector_type,omitempty"`
+	Features      []Feature `json:"features,omitempty"`
+
+	// names are the model names in the metadata, reduced to letters and
+	// digits, which is what a projector and its model have in common.
+	names []string
+}
+
+// Projector fits, from surest to none.
+const (
+	FitYes   = "yes"
+	FitMaybe = "maybe"
+	FitNo    = "no"
+)
+
+// ProjectorFit says whether projector can give model image input, and why
+// not when it cannot. FitYes is a projector made for the model: the same
+// width and the same model name. FitMaybe is the same width under another
+// name, which llama-server loads but which may not have been trained
+// together.
+func ProjectorFit(model, projector File) (fit, reason string) {
+	if projector.Kind != KindProjector {
+		return FitNo, "not a projector file"
+	}
+	if model.EmbeddingLength > 0 && projector.ProjectionDim > 0 && model.EmbeddingLength != projector.ProjectionDim {
+		return FitNo, fmt.Sprintf("made for a model %d wide, this one is %d", projector.ProjectionDim, model.EmbeddingLength)
+	}
+	for _, name := range projector.names {
+		if slices.Contains(model.names, name) {
+			return FitYes, ""
+		}
+	}
+	if projector.Name != "" {
+		return FitMaybe, "made for " + projector.Name
+	}
+	return FitMaybe, ""
+}
+
+func plainName(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
+			return r
+		case r >= 'A' && r <= 'Z':
+			return r + 'a' - 'A'
+		}
+		return -1
+	}, s)
 }
 
 // fileTypes maps general.file_type to llama.cpp's name for it. It is the
@@ -108,10 +161,27 @@ func FromMetadata(md gguf.Metadata, names ...string) File {
 		return int(n)
 	}
 	f.TrainContext = uintOf("context_length")
+	f.EmbeddingLength = uintOf("embedding_length")
+	for _, key := range []string{"general.name", "general.basename", "general.base_model.0.name"} {
+		// A name too short to be a model's is a placeholder, such as "Model".
+		if name := plainName(md.String(key)); len(name) > 5 && !slices.Contains(f.names, name) {
+			f.names = append(f.names, name)
+		}
+	}
 
 	switch {
 	case md.String("general.type") == "mmproj" || md.String("general.type") == "projector" || arch == "clip":
 		f.Kind = KindProjector
+		f.EmbeddingLength = 0
+		for _, key := range []string{"clip.vision.projection_dim", "clip.audio.projection_dim", "clip.projection_dim"} {
+			if n, ok := md.Uint(key); ok && n > 0 && n < 1<<30 {
+				f.ProjectionDim = int(n)
+				break
+			}
+		}
+		if f.ProjectorType = md.String("clip.projector_type"); f.ProjectorType == "" {
+			f.ProjectorType = md.String("clip.vision.projector_type")
+		}
 		return f
 	case md.Has(arch + ".pooling_type"):
 		f.Kind = KindEmbedding
