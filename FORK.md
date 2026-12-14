@@ -277,6 +277,25 @@ Files: `internal/gguf/gguf.go`, `internal/modelinfo/file.go`,
 `docs/kb/guides/operations/model-badges.md`,
 `docs/kb/guides/operations/downloading-models.md`.
 
+### Refuse cross-site requests that change something
+
+Upstream answers any browser origin by default, and without an API key it
+allows every request. That suits inference, but the fork's endpoints edit the
+config and delete model files, so any web page open in a browser that could
+reach the server was able to do that too. Operator routes that change something
+now refuse a request a page on another origin started. Origins named in
+`security.cors.allowedOrigins` are let through, and so is a page that sends an
+accepted API key itself. The rule is
+applied where routes are registered, so a new endpoint gets it without being
+listed, and a test checks every one.
+
+Rationale: the fork's write endpoints are safe to have on by default only with
+this. Upstream's own endpoints (unload, pause) gain it too.
+
+Files: `internal/server/crosssite.go`, `internal/server/crosssite_test.go`,
+`internal/server/route_table.go`, `internal/server/server.go`,
+`docs/kb/guides/api-integration/cors.md`.
+
 ### Small UI changes
 
 - The Activity views' "Table" tab is named "Requests" and comes second,

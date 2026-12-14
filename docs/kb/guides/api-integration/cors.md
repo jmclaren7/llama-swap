@@ -1,10 +1,10 @@
 ---
 title: CORS and browser access
-summary: How llama-swap decides which Access-Control headers to send, and how to allow a specific dashboard origin.
+summary: How llama-swap decides which Access-Control headers to send, how to allow a specific dashboard origin, and why pages on other origins cannot change the config.
 category: guides
-tags: [cors, browser, origin, dashboard, litellm, preflight]
+tags: [cors, browser, origin, dashboard, litellm, preflight, csrf, cross-site, reverse-proxy]
 config_keys: [security.cors.allowedOrigins, security.cors.allowCredentials, security.cors.allowedMethods, security.cors.allowedHeaders, security.cors.exposedHeaders, security.cors.maxAge]
-updated: 2026-09-21
+updated: 2026-12-14
 ---
 
 # CORS and browser access
@@ -82,7 +82,7 @@ rather than failing silently later.
 
 The matching origin is echoed back and `Vary: Origin` is set.
 
-A request from an unlisted origin is still handled normally — llama-swap runs
+An inference request from an unlisted origin is still handled normally — llama-swap runs
 it and returns the full response, just without CORS headers. The browser then
 refuses to hand that response to the page that asked for it. Enforcement is
 entirely on the browser side, so `allowedOrigins` is not access control: curl,
@@ -99,7 +99,41 @@ happens and the result is thrown away.
 headers. It cannot be combined with `"*"`: the Fetch spec forbids that pairing,
 so llama-swap refuses to start instead of quietly ignoring one of the settings.
 
+## Requests that change something
+
+Management endpoints that change something refuse a request a page on another
+origin started, with a `403`. That covers the config, aliases, downloads, model
+files, loading state and profiles, in both modes above. Without this rule any
+page open in your browser could edit the config of a llama-swap it can reach.
+
+- **Inference is not affected.** Browser apps on other origins keep working.
+- **curl, scripts and SDKs are not affected.** Only browsers say where a
+  request came from.
+- **To let your own dashboard in, list its origin** in `allowedOrigins`, or
+  have it send an API key as `Authorization: Bearer` or `x-api-key`. `"*"` does
+  not count: it opens inference, not management.
+
+This protects against other web pages, not against other people. Someone who can
+reach the port can still use the web UI; require a key for that. See
+`guides/api-integration/api-keys-and-auth`.
+
 ## What goes wrong
+
+**`403` after typing `/unload` in the address bar.** Over plain http a browser
+does not say whether you typed an address or a page opened it. Use **Unload
+All** on the Models page, or `curl http://host:8080/unload`.
+
+**`403 forbidden: this request came from a page on another address` in the web
+UI.** A reverse proxy is replacing the `Host` header, so llama-swap cannot tell
+that the page is its own. This shows up over plain http; nginx does it unless
+told otherwise. Pass the header on:
+
+```nginx
+proxy_set_header Host $http_host;
+```
+
+Or list the address you open in the browser in `allowedOrigins`.
+
 
 **`Illegal header value b'*, '` from litellm, or curl reporting HTTP 000.**
 This is [issue #85](https://github.com/mostlygeek/llama-swap/issues/85). The
