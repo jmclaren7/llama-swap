@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/mostlygeek/llama-swap/internal/config"
 	"github.com/mostlygeek/llama-swap/internal/modelinfo"
 	"gopkg.in/yaml.v3"
 )
@@ -146,9 +147,9 @@ func (c *cmdText) add(words string) error {
 	return nil
 }
 
-// setCmdOptions sets llama-server options in a cmd as it is written in the
+// setCmdOptions sets catalog options in a cmd as it is written in the
 // config. values maps a catalog key to a normalized value; an empty value
-// takes the argument out, which leaves it to llama-server's default.
+// takes the argument out, which leaves it to the server's default.
 //
 // An argument that is already written out is changed where it stands. One
 // that is not, including one that only a macro supplies, is added on a new
@@ -280,8 +281,13 @@ func checkFileArguments(engine string, projector *string, components map[string]
 	if err := checkProjectorArg(projector); err != nil {
 		return err
 	}
-	if projector != nil && *projector != "" && engine == modelinfo.EngineSD {
-		return fmt.Errorf("%w: a vision projector is a llama-server argument; an image model takes a text encoder instead", ErrInvalidModel)
+	if projector != nil && *projector != "" {
+		switch engine {
+		case modelinfo.EngineSD:
+			return fmt.Errorf("%w: a vision projector is a llama-server argument; an image model takes a text encoder instead", ErrInvalidModel)
+		case modelinfo.EngineAudio:
+			return fmt.Errorf("%w: a vision projector is a llama-server argument, and this model runs %s", ErrInvalidModel, engine)
+		}
 	}
 	for role, path := range components {
 		r, ok := modelinfo.FindComponentRole(role)
@@ -327,6 +333,49 @@ func checkComponents(cmd string, components map[string]string) error {
 			return fmt.Errorf("the cmd still loads a %s after the edit; a macro in the cmd names it, so take it out of the macro", r.Label)
 		case want != "" && !set:
 			return fmt.Errorf("the cmd does not load the %s after the edit", r.Label)
+		}
+	}
+	return nil
+}
+
+// modelIDUses returns every value a loaded cmd gives --model-id.
+func modelIDUses(cmd string) []string {
+	var out []string
+	args := modelinfo.ParseCmd(cmd)
+	for i, arg := range args {
+		if arg == modelinfo.AudioModelIDFlag && i+1 < len(args) {
+			out = append(out, args[i+1])
+		} else if rest, ok := strings.CutPrefix(arg, modelinfo.AudioModelIDFlag+"="); ok {
+			out = append(out, rest)
+		}
+	}
+	return out
+}
+
+// audioModelID returns the ID a copy of an audio.cpp model has to give its
+// model, or "" when the copied cmd can stay as it is. audiocpp_server
+// answers only to the ID in its cmd, and llama-swap sends it the ID a
+// request asked for unless useModelName replaces that.
+func audioModelID(from config.ModelConfig, id string) string {
+	if modelinfo.ParseCmd(from.Cmd).Engine() != modelinfo.EngineAudio || from.UseModelName != "" || len(modelIDUses(from.Cmd)) == 0 {
+		return ""
+	}
+	return id
+}
+
+// checkModelID confirms that a loaded cmd gives its audio.cpp model the ID
+// an edit set, and no other.
+func checkModelID(cmd, want string) error {
+	if want == "" {
+		return nil
+	}
+	uses := modelIDUses(cmd)
+	if len(uses) == 0 {
+		return fmt.Errorf("the cmd does not name the model %q for audiocpp_server after the edit", want)
+	}
+	for _, got := range uses {
+		if got != want {
+			return fmt.Errorf("the cmd would still name the model %q for audiocpp_server, which answers only to that ID; a macro in the cmd sets %s, so take it out of the macro", got, modelinfo.AudioModelIDFlag)
 		}
 	}
 	return nil

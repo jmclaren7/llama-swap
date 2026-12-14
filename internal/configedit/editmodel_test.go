@@ -564,3 +564,144 @@ func TestConfigEdit_ImageModel(t *testing.T) {
 		assert.ErrorIs(t, err, ErrInvalidModel)
 	})
 }
+
+const audioConfig = `macros:
+  models: /srv/models
+  audio: /bin/audiocpp_server-vulkan --host 127.0.0.1 --port ${PORT} --no-ui --backend vulkan
+  named: /bin/audiocpp_server-vulkan --port ${PORT} --model-id fixed
+
+models:
+  "kokoro":
+    cmd: |
+      ${audio}
+      --task tts --family kokoro_tts --model-id kokoro
+      --model ${models}/kokoro-q8_0.gguf
+      --voice-id af_heart
+    capabilities:
+      in: [text]
+      out: [audio]
+    capacities:
+      a: 500   # measured
+
+  "parakeet":
+    cmd: |
+      ${audio}
+      --task asr --family parakeet_tdt --model-id parakeet-tdt
+      --model ${models}/parakeet-q8_0.gguf
+    useModelName: parakeet-tdt
+    capacities:
+      a: 1500
+
+  "fixed":
+    cmd: |
+      ${named}
+      --task tts --family kokoro_tts
+      --model ${models}/kokoro-q8_0.gguf
+    capacities:
+      a: 500
+
+  "chat":
+    cmd: |
+      /bin/llama-server --port ${PORT}
+      -m ${models}/chat.gguf
+
+routing:
+  router:
+    use: capacity
+    settings:
+      capacity:
+        pools:
+          a: 90000
+`
+
+func TestConfigEdit_AudioModel(t *testing.T) {
+	e, path := writeConfig(t, audioConfig)
+
+	settings, err := e.ModelSettings("kokoro")
+	require.NoError(t, err)
+	assert.Equal(t, "audiocpp_server", settings.Engine)
+	assert.Equal(t, map[string]string{"audio-backend": "vulkan", "audio-voice-id": "af_heart"}, settings.Options)
+	assert.Empty(t, settings.Projector)
+	assert.Empty(t, settings.Components)
+
+	t.Run("its own options are set, the other servers' are refused", func(t *testing.T) {
+		changed, err := e.UpdateModel(Update{ID: "kokoro", Options: map[string]string{
+			"audio-voice-id": "af_heart(1)+af_bella(0.5)", "audio-output-gain-db": "3", "audio-backend": "cpu",
+		}}, false)
+		require.NoError(t, err)
+		assert.Equal(t, `  "kokoro":
+    cmd: |
+      ${audio}
+      --task tts --family kokoro_tts --model-id kokoro
+      --model ${models}/kokoro-q8_0.gguf
+      --voice-id af_heart(1)+af_bella(0.5)
+      --backend cpu
+      --output-gain-db 3
+    capabilities:
+      in: [text]
+      out: [audio]
+    capacities:
+      a: 500   # measured`, changed.After, "the macro's backend stays, and the one after it wins")
+
+		_, err = e.UpdateModel(Update{ID: "kokoro", Options: map[string]string{"audio-backend": ""}}, false)
+		assert.ErrorIs(t, err, ErrUnsupported)
+		assert.ErrorContains(t, err, "a macro in the cmd sets it")
+
+		for name, tc := range map[string]struct {
+			update Update
+			says   string
+		}{
+			"a llama-server option":            {Update{ID: "kokoro", Options: map[string]string{"ctx-size": "4096"}}, "is an option of llama-server, and this model runs audiocpp_server"},
+			"an sd-server option":              {Update{ID: "kokoro", Options: map[string]string{"sd-steps": "8"}}, "is an option of sd-server, and this model runs audiocpp_server"},
+			"its option on another server":     {Update{ID: "chat", Options: map[string]string{"audio-voice-id": "af_heart"}}, "is an option of audiocpp_server, and this model runs llama-server"},
+			"a voice that carries an argument": {Update{ID: "kokoro", Options: map[string]string{"audio-voice-id": "af_heart --voice-ref /etc/passwd"}}, "is not a name that can be written into the cmd"},
+			"a projector":                      {Update{ID: "kokoro", Projector: strp("/srv/models/mmproj.gguf")}, "a vision projector is a llama-server argument, and this model runs audiocpp_server"},
+			"an image model's file":            {Update{ID: "kokoro", Components: map[string]string{"vae": "/srv/models/vae.safetensors"}}, "belongs to an image model"},
+		} {
+			_, err := e.UpdateModel(tc.update, true)
+			assert.ErrorIs(t, err, ErrInvalidModel, name)
+			assert.ErrorContains(t, err, tc.says, name)
+		}
+		assert.Equal(t, audioConfig, readFile(t, path))
+	})
+
+	t.Run("a copy answers to its own ID", func(t *testing.T) {
+		added, err := e.AddModel(Addition{
+			ID: "kokoro-f16", From: "kokoro", Name: "Kokoro (F16)", ModelArg: "${models}/kokoro-f16.gguf",
+			Capacities: map[string]int{"a": 700}, CapacityNote: "estimated", Options: map[string]string{"audio-voice-id": "bf_emma"},
+		}, false)
+		require.NoError(t, err)
+		assert.Equal(t, `  "kokoro-f16":
+    name: "Kokoro (F16)"
+    cmd: |
+      ${audio}
+      --task tts --family kokoro_tts --model-id kokoro-f16
+      --model ${models}/kokoro-f16.gguf
+      --voice-id bf_emma
+    capabilities:
+      in: [text]
+      out: [audio]
+    capacities:
+      a: 700   # estimated`, added.Block)
+	})
+
+	t.Run("a copy keeps the ID that useModelName sends", func(t *testing.T) {
+		added, err := e.AddModel(Addition{ID: "parakeet-f16", From: "parakeet", ModelArg: "${models}/parakeet-f16.gguf"}, false)
+		require.NoError(t, err)
+		assert.Contains(t, added.Block, "--model-id parakeet-tdt\n")
+		assert.Contains(t, added.Block, "useModelName: parakeet-tdt")
+	})
+
+	t.Run("an ID that a macro sets cannot be changed", func(t *testing.T) {
+		_, err := e.AddModel(Addition{ID: "fixed-2", From: "fixed", ModelArg: "${models}/kokoro-f16.gguf"}, true)
+		assert.ErrorIs(t, err, ErrUnsupported)
+		assert.ErrorContains(t, err, `would still name the model "fixed" for audiocpp_server`)
+		assert.Equal(t, audioConfig, readFile(t, path))
+	})
+
+	t.Run("a llama-server copy is left alone", func(t *testing.T) {
+		added, err := e.AddModel(Addition{ID: "chat-2", From: "chat", ModelArg: "${models}/chat-2.gguf"}, false)
+		require.NoError(t, err)
+		assert.NotContains(t, added.Block, "--model-id")
+	})
+}

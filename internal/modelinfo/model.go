@@ -54,7 +54,7 @@ func (a Args) Has(flags ...string) bool {
 }
 
 // Option returns the value the cmd sets for a catalog option. It reports
-// false when the cmd leaves the option at llama-server's default.
+// false when the cmd leaves the option at the server's default.
 func (a Args) Option(o Option) (string, bool) {
 	if o.Kind != KindSwitch {
 		return a.Value(o.Flags...)
@@ -69,8 +69,13 @@ func (a Args) Option(o Option) (string, bool) {
 	return "off", true
 }
 
+// AudioModelIDFlag gives an audio.cpp model the ID audiocpp_server answers
+// to. A request for any other ID is refused.
+const AudioModelIDFlag = "--model-id"
+
 // Engine names the server the cmd runs: sd-server for stable-diffusion.cpp,
-// llama-server for llama.cpp, or "" for one the catalog does not know.
+// audiocpp_server for audio.cpp, llama-server for llama.cpp, or "" for one
+// the catalog does not know.
 func (a Args) Engine() string {
 	if len(a) == 0 {
 		return ""
@@ -79,6 +84,10 @@ func (a Args) Engine() string {
 	switch {
 	case strings.HasPrefix(binary, "sd-server"), strings.HasPrefix(binary, "sd-cli"), a.Has("--diffusion-model"):
 		return EngineSD
+	// audio.cpp also loads a .gguf with --model, so it is told apart before
+	// that is taken for llama-server.
+	case strings.HasPrefix(binary, "audiocpp"), a.Has("--family") && a.Has("--task"):
+		return EngineAudio
 	case strings.Contains(binary, "llama"):
 		return EngineLlama
 	}
@@ -166,7 +175,8 @@ func (a Args) Options() map[string]string {
 
 // Model is what can be said about a configured model without loading it.
 type Model struct {
-	// Engine is the server the cmd runs: llama-server or sd-server.
+	// Engine is the server the cmd runs: llama-server, sd-server or
+	// audiocpp_server.
 	Engine string `json:"engine"`
 	// Path is the model file the cmd names. For an image model it is the
 	// diffusion model.
@@ -249,14 +259,67 @@ func describeImage(args Args, files *Files) *Model {
 	return m
 }
 
+// audioTasks maps the audio.cpp tasks with an OpenAI-style endpoint to the
+// capability each one gives a model. The other tasks are run through
+// /audioapi/v1/tasks/run.
+var audioTasks = map[string]string{
+	"tts": "audio_speech",
+	"asr": "audio_transcriptions",
+}
+
+// audioBackends maps a value of audiocpp_server's --backend to its name.
+var audioBackends = map[string]string{
+	"cpu": "CPU", "vulkan": "Vulkan", "cuda": "CUDA", "hip": "ROCm", "rocm": "ROCm",
+	"metal": "Metal", "sycl": "SYCL", "webgpu": "WebGPU",
+}
+
+// describeAudio reads the cmd of an audio model, which runs audio.cpp's
+// audiocpp_server.
+func describeAudio(args Args, files *Files) *Model {
+	m := &Model{Engine: EngineAudio, Path: args.ModelFile(), Options: args.Options()}
+	if f, ok := files.Read(m.Path); ok {
+		m.File = &f
+	}
+	add := func(key, label, detail string) {
+		m.Features = append(m.Features, Feature{Key: key, Label: label, Detail: detail})
+	}
+	// The backend is an argument here, not a build of its own.
+	if label, ok := audioBackends[m.Options["audio-backend"]]; ok {
+		add(FeatureBackend, label, "Runs on audio.cpp's "+label+" backend (--backend)")
+	}
+	task, _ := args.Value("--task")
+	if capability, ok := audioTasks[task]; ok {
+		m.Capabilities = []string{capability}
+	} else if task != "" {
+		add(FeatureTask, "Task "+task, "Runs audio.cpp's "+task+" task (--task), which is called through /audioapi/v1/tasks/run")
+	}
+	if family, ok := args.Value("--family"); ok {
+		add(FeatureFamily, family, "The audio.cpp model family (--family)")
+	}
+	if voice := m.Options["audio-voice-id"]; voice != "" {
+		add(FeatureVoice, "Voice "+voice, "The voice of a speech request that names none (--voice-id)")
+	}
+	if m.Options["audio-mode"] == "streaming" {
+		add(FeatureStreaming, "Streaming", "Its session takes audio as it arrives, for the live endpoints (--mode streaming)")
+	}
+	if ms, _ := strconv.Atoi(m.Options["audio-idle-unload-ms"]); ms > 0 {
+		after := strconv.FormatFloat(float64(ms)/1000, 'f', -1, 64)
+		add(FeatureResidency, "Frees memory after "+after+" s", "The server drops the model after "+after+" seconds without a request and loads it again for the next one (--idle-unload-ms)")
+	}
+	return m
+}
+
 // Describe reads a model's cmd, and its file through files. It returns nil
-// for a cmd that runs neither llama-server on a GGUF file nor sd-server,
-// because the same flags mean other things to other servers.
+// for a cmd that runs none of llama-server on a GGUF file, sd-server and
+// audiocpp_server, because the same flags mean other things to other
+// servers.
 func Describe(cmd string, files *Files) *Model {
 	args := ParseCmd(cmd)
 	switch args.Engine() {
 	case EngineSD:
 		return describeImage(args, files)
+	case EngineAudio:
+		return describeAudio(args, files)
 	case EngineLlama:
 	default:
 		return nil
@@ -272,9 +335,16 @@ func Describe(cmd string, files *Files) *Model {
 	if n, err := strconv.Atoi(first(args.Value("--ctx-size", "-c"))); err == nil && n > 0 {
 		m.Context = n
 	}
+	hears := false
 	if projector, ok := args.Value(ProjectorFlags...); ok {
 		m.Projector = projector
-		m.Capabilities = append(m.Capabilities, "vision")
+		// A projector gives a model sight unless its file says that all it
+		// has is an audio encoder.
+		p, known := files.Read(projector)
+		hears = known && p.Audio
+		if !hears || p.Vision {
+			m.Capabilities = append(m.Capabilities, "vision")
+		}
 	}
 	if args.Has("--embedding", "--embeddings") {
 		m.Capabilities = append(m.Capabilities, "embeddings")
@@ -291,6 +361,9 @@ func Describe(cmd string, files *Files) *Model {
 
 	if f, ok := backendFeature(args, "llama-server"); ok {
 		m.Features = append(m.Features, f)
+	}
+	if hears {
+		add(FeatureAudioIn, "Audio input", "The projector has an audio encoder, so the model takes sound as input (--mmproj)")
 	}
 
 	for _, f := range file.Features {

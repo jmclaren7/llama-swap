@@ -34,7 +34,7 @@ type apiAddModel struct {
 	Capacities  map[string]int `json:"capacities"`
 	// TTL replaces the copied model's ttl when set.
 	TTL *int `json:"ttl"`
-	// Options sets llama-server options from the catalog GET
+	// Options sets options of the copied model's server from the catalog GET
 	// /api/config/options returns, by option key. An empty value takes the
 	// argument out of the copied cmd.
 	Options map[string]string `json:"options"`
@@ -89,6 +89,8 @@ type apiModelDraft struct {
 	Engine         string             `json:"engine,omitempty"`
 	ComponentSlots []apiComponentSlot `json:"component_slots,omitempty"`
 	ComponentFiles []apiComponentFile `json:"component_files,omitempty"`
+	// Voices are the voices the copied audio model lists in the config.
+	Voices []string `json:"voices,omitempty"`
 	// Source is the config file the block goes into.
 	Source string `json:"source,omitempty"`
 	Block  string `json:"block,omitempty"`
@@ -165,6 +167,25 @@ func (s *Server) modelTemplates(editor *configedit.Editor) ([]modelTemplate, err
 	return out, nil
 }
 
+// serverMismatch says why a model cannot be the template for a file: an
+// audio.cpp file loads only in audiocpp_server, under its own family, and no
+// other file loads there. It returns "" when nothing rules the pair out.
+func serverMismatch(file modelinfo.File, known bool, from string, cmd string) string {
+	args := modelinfo.ParseCmd(cmd)
+	audioFile := known && file.Kind == modelinfo.KindAudio
+	switch audioServer := args.Engine() == modelinfo.EngineAudio; {
+	case audioFile && !audioServer:
+		return fmt.Sprintf("this file is an audio.cpp model, which only audiocpp_server loads, and %s does not run it: copy a model that does, or write the first one by hand", from)
+	case !audioFile && audioServer:
+		return fmt.Sprintf("%s runs audiocpp_server, which loads only audio.cpp models, and this file is not one", from)
+	case audioFile:
+		if family, _ := args.Value("--family"); family != "" && file.Family != "" && family != file.Family {
+			return fmt.Sprintf("%s runs the audio.cpp family %s and this file belongs to %s: copy a model of that family, or write the first one by hand", from, family, file.Family)
+		}
+	}
+	return ""
+}
+
 func commonPrefix(a, b string) int {
 	n := 0
 	for n < len(a) && n < len(b) && a[n] == b[n] {
@@ -227,12 +248,19 @@ func (s *Server) draftModel(m *modeldl.Manager, editor *configedit.Editor, req a
 	}
 	draft.Size = size
 
-	templates, err := s.modelTemplates(editor)
+	all, err := s.modelTemplates(editor)
 	if err != nil {
 		return draft, err
 	}
-	for _, t := range templates {
-		draft.Templates = append(draft.Templates, apiTemplate{ID: t.ID, Name: s.cfg.Models[t.ID].Name})
+	abs := m.Abs(req.File)
+	file, known := s.modelFiles.Read(abs)
+	// Only a model whose server loads this kind of file is offered.
+	var templates []modelTemplate
+	for _, t := range all {
+		if serverMismatch(file, known, t.ID, s.cfg.Models[t.ID].Cmd) == "" {
+			templates = append(templates, t)
+			draft.Templates = append(draft.Templates, apiTemplate{ID: t.ID, Name: s.cfg.Models[t.ID].Name})
+		}
 	}
 	if draft.ID == "" {
 		draft.ID = s.suggestModelID(req.File)
@@ -246,7 +274,15 @@ func (s *Server) draftModel(m *modeldl.Manager, editor *configedit.Editor, req a
 	}
 	if draft.From == "" {
 		draft.Problem = "choose the model whose settings the new one should copy"
-		if len(templates) == 0 {
+		switch {
+		case len(templates) > 0:
+		case known && file.Kind == modelinfo.KindAudio:
+			draft.Problem = "no model in the configuration can be copied: this file is an audio.cpp model"
+			if file.Family != "" {
+				draft.Problem += " of the family " + file.Family
+			}
+			draft.Problem += ", and a new model takes its cmd from one that runs audiocpp_server with the same family, so write the first one by hand"
+		default:
 			draft.Problem = "no model in the configuration can be copied: a new model takes its cmd from one that has a -m or --model argument, so write the first model by hand"
 		}
 		if write {
@@ -255,13 +291,20 @@ func (s *Server) draftModel(m *modeldl.Manager, editor *configedit.Editor, req a
 		return draft, nil
 	}
 	var from *modelTemplate
-	for i := range templates {
-		if templates[i].ID == draft.From {
-			from = &templates[i]
+	for i := range all {
+		if all[i].ID == draft.From {
+			from = &all[i]
 		}
 	}
 	if from == nil {
 		return draft, fmt.Errorf("%w: %q cannot be copied", configedit.ErrModelNotFound, draft.From)
+	}
+	if why := serverMismatch(file, known, from.ID, s.cfg.Models[from.ID].Cmd); why != "" {
+		draft.Problem = why
+		if write {
+			return draft, fmt.Errorf("%w: %s", configedit.ErrInvalidModel, why)
+		}
+		return draft, nil
 	}
 	draft.Description = fmt.Sprintf("Added from the web UI on %s with the settings of %s.", time.Now().Format("2006-01-02"), from.ID)
 	if req.Description != nil {
@@ -270,7 +313,6 @@ func (s *Server) draftModel(m *modeldl.Manager, editor *configedit.Editor, req a
 
 	// Where the copied model's file is in the models directory too, the
 	// new path keeps its spelling, so a macro for the directory stays one.
-	abs := m.Abs(req.File)
 	arg := abs
 	if i := strings.LastIndex(from.ModelArg, "/"); i >= 0 && filepath.Clean(filepath.Dir(from.file)) == m.Dir() {
 		arg = from.ModelArg[:i+1] + req.File
@@ -292,6 +334,8 @@ func (s *Server) draftModel(m *modeldl.Manager, editor *configedit.Editor, req a
 		}
 		draft.ComponentSlots = componentSlots(m, fromCmd, overrides)
 		draft.ComponentFiles, _ = s.componentFiles(m)
+	} else if draft.Engine == modelinfo.EngineAudio {
+		draft.Voices = s.cfg.Models[from.ID].Capabilities.Voices
 	} else if choices, err := s.projectorChoices(m, abs); err == nil {
 		draft.Projectors = choices
 	}
@@ -310,7 +354,6 @@ func (s *Server) draftModel(m *modeldl.Manager, editor *configedit.Editor, req a
 		draft.Projector = *req.Projector
 	case inherited != "":
 		draft.Projector, draft.ProjectorPath = inModelsDir(m, inherited), inherited
-		file, known := s.modelFiles.Read(abs)
 		info, isProjector := s.modelFiles.Read(inherited)
 		if !known || !isProjector {
 			break

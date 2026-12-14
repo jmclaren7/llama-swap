@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   componentBase,
   componentChanges,
+  engineFeatures,
+  engineName,
   featuredOptions,
   groupOptions,
   isOutsideProjector,
@@ -9,8 +11,10 @@ import {
   optionChanges,
   optionChoices,
   optionProblem,
+  optionSuggestions,
   projectorBase,
   projectorLabel,
+  takesProjector,
   type ModelOption,
   type ProjectorChoice,
 } from "./configApi";
@@ -129,5 +133,62 @@ describe("image models", () => {
     expect(componentChanges(base, { ...base })).toEqual({});
     expect(componentChanges(base, { ...base, llm: "small.gguf", vae: "" })).toEqual({ llm: "small.gguf", vae: "" });
     expect(componentChanges(base, { vae: "img/vae.safetensors", llm: "/elsewhere/encoder.gguf" })).toEqual({});
+  });
+});
+
+describe("audio models", () => {
+  const voice: ModelOption = {
+    key: "audio-voice-id",
+    group: "Request defaults",
+    label: "Default voice",
+    kind: "text",
+    flags: ["--voice-id"],
+    pattern: "^[A-Za-z0-9_.()+-]{1,128}$",
+    engine: "audiocpp_server",
+    for: "speech",
+  };
+  const gain: ModelOption = { key: "audio-output-gain-db", group: "Speech output", label: "Output gain", kind: "float", flags: ["--output-gain-db"], min: -60, max: 60, engine: "audiocpp_server" };
+  const steps: ModelOption = { key: "sd-steps", group: "Image defaults", label: "Steps", kind: "int", flags: ["--steps"], engine: "sd-server", for: "image" };
+  const all = [ctx, lazy, steps, voice, gain];
+
+  it("shows an audio model its own options and no other server's", () => {
+    expect(optionsForEngine(all, "audiocpp_server").map((o) => o.key)).toEqual(["audio-voice-id", "audio-output-gain-db"]);
+    expect(optionsForEngine(all, "llama-server").map((o) => o.key)).toEqual(["ctx-size", "lazy-mode"]);
+    expect(optionsForEngine(all, "sd-server").map((o) => o.key)).toEqual(["sd-steps"]);
+    expect(optionsForEngine(all, "vllm").map((o) => o.key)).toEqual(["ctx-size", "lazy-mode"]);
+  });
+
+  it("names the server and says which one takes a projector", () => {
+    expect(engineName("audiocpp_server")).toBe("audiocpp_server");
+    expect(engineName("sd-server")).toBe("sd-server");
+    expect(engineName(undefined)).toBe("llama-server");
+    expect(takesProjector("llama-server")).toBe(true);
+    expect(takesProjector(undefined)).toBe(true);
+    expect(takesProjector("audiocpp_server")).toBe(false);
+    expect(takesProjector("sd-server")).toBe(false);
+  });
+
+  it("puts the voice forward for a model that speaks", () => {
+    const options = optionsForEngine(all, "audiocpp_server");
+    expect(featuredOptions(options, engineFeatures("audiocpp_server", ["audio_speech"], ["ngram"])).map((o) => o.key)).toEqual(["audio-voice-id"]);
+    expect(featuredOptions(options, engineFeatures("audiocpp_server", ["audio_transcriptions"], []))).toEqual([]);
+    expect(engineFeatures("sd-server", undefined, ["ngram"])).toEqual(["image"]);
+    expect(engineFeatures("llama-server", ["vision"], ["ngram", "mtp"])).toEqual(["ngram", "mtp"]);
+  });
+
+  it("checks a typed name against its pattern", () => {
+    expect(optionProblem(voice, "")).toBe("");
+    expect(optionProblem(voice, " af_heart ")).toBe("");
+    expect(optionProblem(voice, "af_heart(1)+af_bella(0.5)")).toBe("");
+    expect(optionProblem(voice, "af heart")).toContain("Default voice is a name without spaces");
+    expect(optionProblem(voice, "af_heart --voice-ref /etc/passwd")).not.toBe("");
+    expect(optionProblem(gain, "-12.5")).toBe("");
+    expect(optionProblem(gain, "loud")).toContain("must be a number");
+  });
+
+  it("offers the model's voices for its default voice", () => {
+    expect(optionSuggestions(["af_heart", "af_bella"])).toEqual({ "audio-voice-id": ["af_heart", "af_bella"] });
+    expect(optionSuggestions([])).toEqual({});
+    expect(optionSuggestions(undefined)).toEqual({});
   });
 });

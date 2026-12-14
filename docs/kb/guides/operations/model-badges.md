@@ -2,9 +2,9 @@
 title: What the model badges mean and where they come from
 summary: The web UI shows what a model is and how it runs before it is ever loaded, from its GGUF file and its cmd. Set store.path to keep what servers report across restarts.
 category: guides
-tags: [web-ui, capabilities, gguf, mtp, moe, ngram, store, image-generation, sd-server]
+tags: [web-ui, capabilities, gguf, mtp, moe, ngram, store, image-generation, sd-server, audiocpp, speech, transcription]
 config_keys: [store.path, models.*.cmd, models.*.capabilities]
-updated: 2026-12-13
+updated: 2026-12-14
 ---
 
 # What the model badges mean and where they come from
@@ -21,10 +21,14 @@ a model can do and how it is run. They come from three places.
 A badge with a dashed outline is something the file can do that the `cmd`
 leaves unused, such as an MTP head with no `--spec-type draft-mtp`.
 
-Two servers are read this way: llama-server on a GGUF file, and
-stable-diffusion.cpp's sd-server (below). Other servers give the same flags
-other meanings, so their models show what the server reports and nothing
-else.
+Three servers are read this way: llama-server on a GGUF file,
+stable-diffusion.cpp's sd-server and audio.cpp's audiocpp_server (both
+below). Other servers give the same flags other meanings, so their models
+show what the server reports and nothing else.
+
+A projector decides one badge. `--mmproj` gives a model the Vision badge,
+unless the projector file says that all it has is an audio encoder: then the
+model shows **Audio input** and no Vision.
 
 ## Image models
 
@@ -51,6 +55,35 @@ models:
     capabilities:
       in: [text, image]            # image: it also edits images
       out: [image]
+```
+
+## Audio models
+
+A model whose `cmd` runs `audiocpp_server` is an audio model. `--task tts`
+gives it the Speech badge and `--task asr` Transcription; any other task is
+shown by its name, and is called through `/audioapi/v1/tasks/run`. Further
+badges are the family (`--family`), the backend (`--backend`), the default
+voice, Streaming for `--mode streaming`, and when the server frees the
+model's memory (`--idle-unload-ms`).
+
+Its file is recognised too: audio.cpp writes the architecture `audiocpp` and
+the family into the GGUF, so the Downloads page marks it **audio.cpp model**
+and offers only models of that family to copy.
+
+audiocpp_server does not report to llama-swap what a model can do. Declare
+it, or the model is left out of the Playground's speech and audio tabs:
+
+```yaml
+models:
+  kokoro-82m:
+    cmd: |
+      audiocpp_server --host 127.0.0.1 --port ${PORT} --no-ui --backend vulkan
+      --task tts --family kokoro_tts --model-id kokoro-82m
+      --model /models/kokoro-82m-q8_0.gguf
+    capabilities:
+      in: [text]
+      out: [audio]                 # a transcription model: in [audio], out [text]
+      voices: [af_heart, af_bella] # the server lists none
 ```
 
 ## Keeping what servers report

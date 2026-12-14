@@ -73,8 +73,8 @@ type Addition struct {
 	CapacityNote string
 	// TTL replaces the copied ttl when set.
 	TTL *int
-	// Options sets llama-server options from the modelinfo catalog in the
-	// copied cmd. An empty value takes the argument out.
+	// Options sets options from the modelinfo catalog of the copied model's
+	// server in the copied cmd. An empty value takes the argument out.
 	Options map[string]string
 	// Projector is the vision projector's path as it goes into the cmd. Nil
 	// leaves the copied cmd's projector, "" takes it out.
@@ -287,6 +287,8 @@ type rewrite struct {
 	projector *string
 	// components sets an image model's component files, by role.
 	components map[string]string
+	// audioModelID sets the ID an audio.cpp cmd gives its model when set.
+	audioModelID string
 	// id names the model in error messages.
 	id string
 }
@@ -347,8 +349,15 @@ func (b *block) apply(r rewrite) ([]string, error) {
 				text = text[:loc[2]] + r.modelArg + text[loc[3]:]
 				lines = append(lines[:own:own], strings.Split(text, "\n")...)
 			}
-			if (len(r.options) > 0 || r.projector != nil || len(r.components) > 0) && s.value.Kind != yaml.ScalarNode {
+			if (len(r.options) > 0 || r.projector != nil || len(r.components) > 0 || r.audioModelID != "") && s.value.Kind != yaml.ScalarNode {
 				return nil, fmt.Errorf("%w: cmd is not text", ErrUnsupported)
+			}
+			if r.audioModelID != "" {
+				tail, err := setCmdArgument(lines[own:], s.value.Style, []string{modelinfo.AudioModelIDFlag}, r.audioModelID)
+				if err != nil {
+					return nil, err
+				}
+				lines = append(lines[:own:own], tail...)
 			}
 			if len(r.components) > 0 {
 				tail, err := setCmdComponents(lines[own:], s.value.Style, r.components)
@@ -581,10 +590,11 @@ func (e *Editor) AddModel(a Addition, write bool) (Added, error) {
 	if _, err := tpl.template(a.From); err != nil {
 		return Added{}, err
 	}
+	modelID := audioModelID(current.Models[a.From], a.ID)
 	body, err := tpl.apply(rewrite{
 		fresh: true, id: a.From, name: &a.Name, description: &a.Description, modelArg: a.ModelArg,
 		capacities: a.Capacities, capacityNote: a.CapacityNote, scalars: ttlScalar(a.TTL), options: options,
-		projector: a.Projector, components: a.Components,
+		projector: a.Projector, components: a.Components, audioModelID: modelID,
 	})
 	if err != nil {
 		return Added{}, err
@@ -634,6 +644,9 @@ func (e *Editor) AddModel(a Addition, write bool) (Added, error) {
 		return Added{}, fmt.Errorf("%w: %v", ErrUnsupported, err)
 	}
 	if err := checkComponents(model.Cmd, a.Components); err != nil {
+		return Added{}, fmt.Errorf("%w: %v", ErrUnsupported, err)
+	}
+	if err := checkModelID(model.Cmd, modelID); err != nil {
 		return Added{}, fmt.Errorf("%w: %v", ErrUnsupported, err)
 	}
 	if a.Check != nil {

@@ -247,6 +247,8 @@ export interface ModelDraft {
   /** Set when the copied model is an image model: the files it loads and the choices for them. */
   component_slots?: ComponentSlot[];
   component_files?: ComponentFile[];
+  /** The voices the copied audio model lists in the config. */
+  voices?: string[];
   source?: string;
   block?: string;
   /** Why the draft cannot be saved as it is. */
@@ -297,8 +299,8 @@ const splitPart = /-(\d{5})-of-(\d{5})\.gguf$/i;
 /**
  * Whether a listed file can become a model: a finished GGUF, by its first
  * part when it is split. A file a model already uses can be added again,
- * which is how one file gets a second configuration. Vision projectors are
- * loaded beside a model, not as one.
+ * which is how one file gets a second configuration. Projectors are loaded
+ * beside a model, not as one.
  */
 export function canAddFile(file: LocalFile): boolean {
   const name = file.path.slice(file.path.lastIndexOf("/") + 1).toLowerCase();

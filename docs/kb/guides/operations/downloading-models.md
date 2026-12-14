@@ -2,8 +2,8 @@
 title: Downloading models from the web UI and API
 summary: Turn on -models-dir to fetch GGUF files from Hugging Face with progress, resume and checksum checks, list and delete them, and add a downloaded file to the config as a model.
 category: guides
-tags: [download, huggingface, gguf, models-dir, edit-config, add-model, web-ui, api, disk]
-updated: 2026-12-13
+tags: [download, huggingface, gguf, models-dir, edit-config, add-model, web-ui, api, disk, audiocpp]
+updated: 2026-12-14
 ---
 
 # Downloading models from the web UI and API
@@ -19,10 +19,10 @@ The directory must exist and be writable by the account llama-swap runs as.
 
 In the web UI, open **Downloads**. Type `owner/repo`, `owner/repo:Q4_K_M` or
 paste a huggingface.co link, press **List files**, and press **Download** next
-to a model. A split GGUF is one entry and all its parts are fetched. Vision
-projectors (`mmproj`) are listed apart from models. A model takes images only
-with its projector, so download that too and choose it in the model's
-**Vision projector** field (see `guides/configuration/editing-models`).
+to a model. A split GGUF is one entry and all its parts are fetched.
+Projectors (`mmproj`) are listed apart from models. A model takes images, or
+audio, only with its projector, so download that too and choose it in the
+model's **Projector** field (see `guides/configuration/editing-models`).
 
 The API does the same:
 
@@ -88,15 +88,19 @@ adding `Qwen3-0.6B-Q8_0.gguf` writes this directly below it, in the same file:
 - **Swapped:** the value of the cmd's `-m` or `--model` argument.
 - **Not copied:** `aliases`, `name` and `description`. The page lets you set
   the ID, name and description; the rest of the config is left as it is.
-- **Options:** the panel lists llama-server options from a fixed catalog, such
-  as the context size, `--lazy-mode` and speculative decoding. One you change
-  is set in the copied `cmd`. Adding the same file twice with different
+- **Options:** the panel lists the options of the copied model's server from
+  a fixed catalog, such as llama-server's context size, `--lazy-mode` and
+  speculative decoding. One you change is set in the copied `cmd`. Adding the same file twice with different
   options gives it two configurations, for example an n-gram table on disk
   and in RAM. See `guides/configuration/editing-models`.
 - **Image models:** a diffusion model file is added the same way, as a copy
   of an image model's block with its `--diffusion-model` swapped. The panel
   then shows that model's VAE and text encoder in place of a projector.
-- **Vision projector:** the copied model's projector comes along, unless it
+- **Audio models:** a file in audio.cpp's layout is marked **audio.cpp
+  model** with its family. It is added as a copy of a model that runs
+  `audiocpp_server` with that family, and only those are offered. The copy
+  gets its own `--model-id`, because the server answers to no other name.
+- **Projector:** the copied model's projector comes along, unless it
   cannot fit the new file. The panel lists the projector files in the models
   directory, so another one, or none, can be chosen.
 - **`capacities`:** the copied numbers belong to another file. With one pool,
@@ -162,7 +166,9 @@ none) replace what the copied model has.
   split GGUF or a vision projector.
 - **"No model in the configuration can be copied":** a model can be copied
   when it is written as a block of keys under its ID and its `cmd` has a `-m`
-  or `--model` argument without quotes. Write the first model by hand.
+  or `--model` argument without quotes. Write the first model by hand. An
+  audio.cpp file needs a model of its own family to copy, since no other
+  server loads it.
 - **"rename the file":** its name has a space or another character that is
   not safe inside a `cmd`.
 - **Anyone who can reach the API can download and delete.** `-models-dir`

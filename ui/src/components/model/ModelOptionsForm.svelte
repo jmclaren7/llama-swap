@@ -11,18 +11,20 @@
 
   interface Props {
     options: ModelOption[];
-    /** What the form holds, by option key. An option that is absent or "" is left to llama-server's default. */
+    /** What the form holds, by option key. An option that is absent or "" is left to the server's default. */
     values: Record<string, string>;
     /** What the cmd sets now, to mark what the form changes. */
     base: Record<string, string>;
     /** Feature keys of the model's file, which decide the options shown first. */
     features?: string[];
+    /** Values to offer while typing a text option, by option key. */
+    suggestions?: Record<string, string[]>;
     /** Distinguishes the field IDs of two forms on one page. */
     idPrefix: string;
     onchange: () => void;
   }
 
-  let { options, values = $bindable(), base, features = [], idPrefix, onchange }: Props = $props();
+  let { options, values = $bindable(), base, features = [], suggestions = {}, idPrefix, onchange }: Props = $props();
 
   let featured = $derived(featuredOptions(options, features));
   let groups = $derived(groupOptions(options.filter((o) => !featured.includes(o))));
@@ -44,6 +46,7 @@
   {@const id = `${idPrefix}-option-${option.key}`}
   {@const current = values[option.key] ?? ""}
   {@const problem = optionProblem(option, current)}
+  {@const offered = option.kind === "text" ? (suggestions[option.key] ?? []) : []}
   <div class="flex flex-col gap-1">
     <Label for={id} class="text-xs">
       {option.label}
@@ -71,7 +74,10 @@
         <Input
           {id}
           type="text"
-          inputmode="decimal"
+          inputmode={option.kind === "text" ? "text" : "decimal"}
+          list={offered.length > 0 ? `${id}-list` : undefined}
+          autocomplete="off"
+          spellcheck={false}
           class="h-8 font-mono text-sm"
           placeholder={option.default ? `default: ${option.default}` : "default"}
           value={current}
@@ -81,6 +87,13 @@
             onchange();
           }}
         />
+        {#if offered.length > 0}
+          <datalist id="{id}-list">
+            {#each offered as value (value)}
+              <option {value}></option>
+            {/each}
+          </datalist>
+        {/if}
         {#if option.unit}
           <span class="text-muted-foreground text-xs">{option.unit}</span>
         {/if}

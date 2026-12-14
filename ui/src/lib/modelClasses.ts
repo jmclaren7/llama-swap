@@ -63,6 +63,9 @@ export function classifyModel(model: Classifiable): ModelClass {
   if (model.modalities?.out?.includes("image")) return "image";
   if (model.modalities?.out?.includes("video")) return "video";
   if (caps.audio_speech || model.modalities?.out?.includes("audio")) return "audio";
+  // audiocpp_server runs no chat model, so a transcription model on it is not
+  // the chat model with audio input that the rule above leaves in Chat.
+  if (model.info?.engine === "audiocpp_server") return "audio";
   if (caps.embeddings) return "embed";
   return "chat";
 }

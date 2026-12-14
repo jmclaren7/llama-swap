@@ -93,6 +93,13 @@ export const capabilityBadgeClass: Record<string, string> = {
   steps: "bg-pink-500/15 text-pink-700 dark:text-pink-300",
   residency: "bg-yellow-500/15 text-yellow-700 dark:text-yellow-300",
   offload: "bg-cyan-500/15 text-cyan-700 dark:text-cyan-300",
+  // audio model features
+  family: "bg-stone-500/15 text-stone-700 dark:text-stone-300",
+  task: "bg-amber-500/15 text-amber-700 dark:text-amber-300",
+  voice: "bg-rose-500/15 text-rose-700 dark:text-rose-300",
+  streaming: "bg-sky-500/15 text-sky-700 dark:text-sky-300",
+  audio_in: "bg-amber-500/15 text-amber-700 dark:text-amber-300",
+  audio: "bg-rose-500/15 text-rose-700 dark:text-rose-300",
 };
 
 // Classes for a badge: its color, and a dashed outline in place of the fill
@@ -102,13 +109,33 @@ export function badgeClass(badge: CapabilityBadge): string {
   return capabilityBadgeClass[badge.key] ?? "";
 }
 
+// The badge of a projector file. One that declares only an audio encoder
+// gives a model hearing, not sight.
+function projectorBadge(file: ModelFileInfo): CapabilityBadge {
+  if (file.audio && !file.vision) {
+    return { key: "audio_in", label: "Audio projector", title: "Loaded beside a model with --mmproj to give it audio input" };
+  }
+  if (file.audio) {
+    return { key: "vision", label: "Vision and audio projector", title: "Loaded beside a model with --mmproj to give it image and audio input" };
+  }
+  return { key: "vision", label: "Vision projector", title: "Loaded beside a model with --mmproj to give it image input" };
+}
+
 // Badges for what a GGUF file is: its size label and quantization, then what
 // it can do. Used where there is a file but no model, on the Downloads page.
 export function fileBadges(file: ModelFileInfo | undefined): CapabilityBadge[] {
   if (!file) return [];
   const badges: CapabilityBadge[] = [];
-  if (file.kind === "projector") badges.push({ key: "vision", label: "Vision projector", title: "Loaded beside a model with --mmproj to give it image input" });
+  if (file.kind === "projector") badges.push(projectorBadge(file));
   if (file.kind === "embedding") badges.push({ key: "embeddings", label: "Embeddings" });
+  if (file.kind === "audio") {
+    badges.push({
+      key: "audio",
+      label: "audio.cpp model",
+      title: "Runs on audio.cpp's audiocpp_server. llama-server cannot load it",
+    });
+    if (file.family) badges.push({ key: "family", label: file.family, title: "The audio.cpp model family, which the cmd names with --family" });
+  }
   if (file.kind === "diffusion") {
     badges.push({
       key: "image_generation",

@@ -3,6 +3,7 @@ package modelinfo
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -13,15 +14,18 @@ const (
 	KindInt    = "int"
 	KindFloat  = "float"
 	KindSwitch = "switch"
+	// KindText is a short name, such as a voice. Its Pattern is all it may
+	// hold.
+	KindText = "text"
 )
 
-// Option is one llama-server argument the config editor may set on a model.
+// Option is one server argument the config editor may set on a model.
 //
 // The catalog is the whole of what the editor can put into a cmd, beside the
-// model file and its vision projector, which are picked from the models
-// directory. Arguments that take a path, a URL, a host or a key are left out
-// on purpose: an API that could set them could read or write files, or open
-// the model's server to the network.
+// model file and the files it loads with it, which are picked from the
+// models directory. Arguments that take a path, a URL, a host or a key are
+// left out on purpose: an API that could set them could read or write files,
+// or open the model's server to the network.
 type Option struct {
 	Key   string `json:"key"`
 	Group string `json:"group"`
@@ -42,8 +46,10 @@ type Option struct {
 	Max  *float64 `json:"max,omitempty"`
 	// Words are values an int option accepts beside a number.
 	Words []string `json:"words,omitempty"`
-	Unit  string   `json:"unit,omitempty"`
-	// Default describes what llama-server does when the argument is absent.
+	// Pattern is the regular expression a text option's value must match.
+	Pattern string `json:"pattern,omitempty"`
+	Unit    string `json:"unit,omitempty"`
+	// Default describes what the server does when the argument is absent.
 	Default string `json:"default,omitempty"`
 	// For names the file feature this option is about, so the UI can put it
 	// forward for the models that have it.
@@ -56,10 +62,15 @@ type Option struct {
 const (
 	EngineLlama = "llama-server"
 	EngineSD    = "sd-server"
+	EngineAudio = "audiocpp_server"
 )
 
-// ForImage is the For value of the image options worth showing first.
-const ForImage = "image"
+// ForImage and ForSpeech are the For values of the image and the speech
+// options worth showing first.
+const (
+	ForImage  = "image"
+	ForSpeech = "speech"
+)
 
 // EngineName is the server the option belongs to.
 func (o Option) EngineName() string {
@@ -91,6 +102,10 @@ func switchOpt(key, group, label, help, def string, on, off []string) Option {
 	return Option{Key: key, Group: group, Label: label, Help: help, Kind: KindSwitch, Flags: on, OffFlags: off, Default: def}
 }
 
+func textOpt(key, group, label, help, def, pattern string, flags ...string) Option {
+	return Option{Key: key, Group: group, Label: label, Help: help, Kind: KindText, Flags: flags, Default: def, Pattern: pattern}
+}
+
 const (
 	groupContext   = "Context and slots"
 	groupMemory    = "Memory"
@@ -102,6 +117,10 @@ const (
 
 	groupImage       = "Image defaults"
 	groupImageMemory = "Image memory"
+
+	groupAudioRequest = "Request defaults"
+	groupAudioOutput  = "Speech output"
+	groupAudioServer  = "Server"
 )
 
 var kvTypes = []string{"f32", "f16", "bf16", "f8_e4m3", "q8_0", "q4_0", "q4_1", "iq4_nl", "q5_0", "q5_1"}
@@ -145,7 +164,65 @@ func buildCatalog() []Option {
 		"--cache-ram", "-cram")
 	cacheRAM.Unit = "MiB"
 
-	return append(sdOptions(), llamaOptions(lazy, spec, gpuLayers, cpuMoE, cacheRAM)...)
+	return slices.Concat(sdOptions(), audioOptions(), llamaOptions(lazy, spec, gpuLayers, cpuMoE, cacheRAM))
+}
+
+// audioOptions are audio.cpp's audiocpp_server arguments, with keys that
+// start with audio-. The server takes any argument without complaint and
+// ignores the ones it does not know, so each one here was seen to change
+// what the server does. --speaking-rate is not among them because the server
+// ignored it, and the sampling arguments are left out until they are seen to
+// work on a model that samples.
+func audioOptions() []Option {
+	voice := textOpt("audio-voice-id", groupAudioRequest, "Default voice",
+		"The voice of a speech request that names none. It is one of the model's own voices, or several blended, as in af_heart(1)+af_bella(0.5).",
+		"from the model", `^[A-Za-z0-9_.()+-]{1,128}$`, "--voice-id")
+	voice.For = ForSpeech
+	language := textOpt("audio-language", groupAudioRequest, "Default language",
+		"The language code of a request that names none, such as en-us or zh. A voice made for another language refuses it.",
+		"from the voice, or detected", `^[A-Za-z0-9_-]{1,32}$`, "--language")
+
+	gain := floatOpt("audio-output-gain-db", groupAudioOutput, "Output gain",
+		"Makes whole speech responses louder or quieter. A streamed speech request is refused while it is not 0.",
+		"0", -60, 60, "--output-gain-db")
+	gain.Unit = "dB"
+	peak := choiceOpt("audio-peak-policy", groupAudioOutput, "Peaks",
+		"What happens to samples over full scale.", "hard_clip", []string{"hard_clip", "lookahead"}, "--peak-policy")
+	peak.ChoiceLabels = map[string]string{
+		"hard_clip": "hard_clip: cut them off",
+		"lookahead": "lookahead: turn the level down ahead of them",
+	}
+	ceiling := floatOpt("audio-ceiling-dbfs", groupAudioOutput, "Peak ceiling",
+		"The highest level the lookahead limiter lets through.", "-1", -60, 0, "--ceiling-dbfs")
+	ceiling.Unit = "dBFS"
+
+	backend := choiceOpt("audio-backend", groupAudioServer, "Backend",
+		"What the model runs on. The installed build has to include it: audiocpp_server --version lists the ones it has.",
+		"cuda", []string{"cpu", "vulkan", "cuda", "hip", "rocm", "metal", "sycl", "webgpu"}, "--backend")
+	backend.ChoiceLabels = map[string]string{"hip": "hip: AMD ROCm", "rocm": "rocm: AMD ROCm, same as hip"}
+	mode := choiceOpt("audio-mode", groupAudioServer, "Session mode",
+		"offline takes whole requests. streaming is for the live endpoints, which take audio as it arrives; a model can then be stricter about whole files, as Parakeet is, which takes only mono 16 kHz audio.",
+		"offline", []string{"offline", "streaming"}, "--mode")
+	idle := intOpt("audio-idle-unload-ms", groupAudioServer, "Free memory when idle",
+		"The server drops the model after this long without a request and loads it again for the next one. 0 keeps it loaded. llama-swap's own unload stops the whole server instead.",
+		"0", 0, 86400000, "--idle-unload-ms")
+	idle.Unit = "ms"
+	minFree := intOpt("audio-min-free-memory-mb", groupAudioServer, "Memory to leave free",
+		"The model is not loaded unless this much system and GPU memory would stay free. 0 turns the check off.",
+		"0", 0, 1<<20, "--min-free-memory-mb")
+	minFree.Unit = "MiB"
+
+	opts := []Option{
+		voice, language,
+		gain, peak, ceiling,
+		backend, mode,
+		intOpt("audio-threads", groupAudioServer, "CPU threads", "", "4", 1, 1024, "--threads"),
+		idle, minFree,
+	}
+	for i := range opts {
+		opts[i].Engine = EngineAudio
+	}
+	return opts
 }
 
 // sdOptions are stable-diffusion.cpp's sd-server arguments. Their keys start
@@ -336,6 +413,11 @@ func (o Option) Normalize(value string) (string, error) {
 			if !contains(o.Choices, part) {
 				return bad("%q is not one of %s", part, strings.Join(o.Choices, ", "))
 			}
+		}
+		return value, nil
+	case KindText:
+		if ok, err := regexp.MatchString(o.Pattern, value); err != nil || o.Pattern == "" || !ok {
+			return bad("%q is not a name that can be written into the cmd", value)
 		}
 		return value, nil
 	case KindInt, KindFloat:
