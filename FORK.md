@@ -290,8 +290,8 @@ Files: `internal/gguf/gguf.go`, `internal/modelinfo/file.go`,
 `scripts/install.sh` installs this fork's release instead of upstream's. It
 checks the download against `checksums.txt`, can install a given version, makes
 a models directory, turns on `--edit-config` and `--models-dir`, and keeps the
-old service file when it replaces one. Running it as root works, where
-upstream's stops while creating the config. `scripts/uninstall.sh` asks for the
+old service file when it replaces one. It writes no example models: llama-swap
+creates its own empty config when it starts. `scripts/uninstall.sh` asks for the
 config and the downloaded models separately, and keeps what it was not told to
 delete. The README opens with what the fork adds and how to install it, and
 says which of upstream's install methods do not contain it.

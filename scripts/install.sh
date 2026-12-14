@@ -154,36 +154,6 @@ configure_systemd() {
     status "Adding current user to llama-swap group..."
     $SUDO usermod -a -G llama-swap "$(whoami)"
 
-    if [ ! -f "$DATA_DIR/config.yaml" ]; then
-        status "Creating default config.yaml..."
-        cat <<EOF | $SUDO tee "$DATA_DIR/config.yaml" >/dev/null
-# default 15s likely to fail for default models due to downloading models
-healthCheckTimeout: 60
-
-models:
-  "qwen2.5":
-    cmd: |
-      docker run
-        --rm
-        -p \${PORT}:8080
-        --name qwen2.5
-      ghcr.io/ggml-org/llama.cpp:server
-        -hf bartowski/Qwen2.5-0.5B-Instruct-GGUF:Q4_K_M
-    cmdStop: docker stop qwen2.5
-
-  "smollm2":
-    cmd: |
-      docker run
-        --rm
-        -p \${PORT}:8080
-        --name smollm2
-      ghcr.io/ggml-org/llama.cpp:server
-        -hf bartowski/SmolLM2-135M-Instruct-GGUF:Q4_K_M
-    cmdStop: docker stop smollm2
-EOF
-        $SUDO chown llama-swap:llama-swap "$DATA_DIR/config.yaml"
-    fi
-
     UNIT=/etc/systemd/system/llama-swap.service
     if [ -f "$UNIT" ]; then
         status "Keeping the old service file as $UNIT.old"
@@ -242,7 +212,8 @@ install_success() {
         127.*|localhost:*) ;;
         *) warning "Anyone who can reach ${LLAMA_SWAP_DEFAULT_ADDRESS} can change the configuration. Set apiKeys in the config file, or limit access with a firewall." ;;
     esac
-    status "Customize the config file at $DATA_DIR/config.yaml."
+    status "Get a first model on the Downloads page. The config file is $DATA_DIR/config.yaml."
+    available llama-server || warning "llama-server was not found. Install llama.cpp to run models: https://github.com/ggml-org/llama.cpp/releases"
     status 'Install complete.'
 }
 
