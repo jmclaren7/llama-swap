@@ -19,10 +19,12 @@ type routeTable struct {
 	auth   chain.Middleware
 	logger *logmon.Monitor
 	access map[string]string
+	// crossSite wraps the operator routes that change something.
+	crossSite chain.Middleware
 }
 
-func newRouteTable(mux *http.ServeMux, authMW chain.Middleware, logger *logmon.Monitor) *routeTable {
-	return &routeTable{mux: mux, auth: authMW, logger: logger, access: map[string]string{}}
+func newRouteTable(mux *http.ServeMux, authMW, crossSiteMW chain.Middleware, logger *logmon.Monitor) *routeTable {
+	return &routeTable{mux: mux, auth: authMW, crossSite: crossSiteMW, logger: logger, access: map[string]string{}}
 }
 
 // handle registers h behind the auth chain. A request the chain allows still
@@ -36,6 +38,9 @@ func (t *routeTable) handle(pattern string, need grant.Grant, h http.Handler) {
 func (t *routeTable) handleGuarded(pattern string, need grant.Grant, build func(guard chain.Middleware) http.Handler) {
 	t.access[pattern] = need.Name()
 	t.mux.Handle(pattern, build(func(next http.Handler) http.Handler {
+		if changesState(pattern, need) {
+			next = t.crossSite(next)
+		}
 		return t.auth(requireGrant(need, t.logger, next))
 	}))
 }
