@@ -202,6 +202,17 @@ func main() {
 		}
 	}
 
+	if *flagEditConfig && *flagConfig != "" {
+		created, err := configedit.CreateConfig(*flagConfig)
+		if err != nil {
+			slog.Error("there is no config file and it could not be created", "config", *flagConfig, "error", err)
+			os.Exit(1)
+		}
+		if created {
+			slog.Info("there was no config file, so an empty one was created", "config", *flagConfig)
+		}
+	}
+
 	cfg, err := config.LoadConfigSources(*flagConfig, *flagConfigDir)
 	if err != nil {
 		slog.Error("failed to load config", "config", *flagConfig, "config-dir", *flagConfigDir, "error", err)

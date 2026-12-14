@@ -290,7 +290,11 @@
       <Card.Content class="p-0">
       {#if sectionModels.length === 0}
         <div class="text-muted-foreground px-3 py-6 sm:px-4 text-center text-sm">
-          No {title.toLowerCase()} available
+          {#if sectionId === "local"}
+            No models are configured yet. Get one on the <a class="underline" href="/downloads" use:link>Downloads</a> page.
+          {:else}
+            No {title.toLowerCase()} available
+          {/if}
         </div>
       {:else}
         <div class="divide-y">
