@@ -35,7 +35,8 @@ export interface ModelFeature {
 
 // What a GGUF file says about itself.
 export interface ModelFileInfo {
-  kind: "model" | "projector" | "embedding";
+  // diffusion: the core of an image model, run by stable-diffusion.cpp
+  kind: "model" | "projector" | "embedding" | "diffusion";
   architecture?: string;
   name?: string;
   size_label?: string;
@@ -55,6 +56,10 @@ export interface ModelFileInfo {
 
 // What a model's file and cmd say about it, known without loading it.
 export interface ModelInfo {
+  // the server the cmd runs: llama-server, or sd-server for an image model
+  engine?: string;
+  // the files an image model loads beside its diffusion model
+  components?: { role: string; label: string; path: string }[];
   path?: string;
   // the vision projector the cmd loads beside the model
   projector?: string;
