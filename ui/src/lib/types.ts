@@ -422,6 +422,8 @@ export interface HardwareAccelerator {
   memory: {
     kind: "dedicated" | "unified" | "shared_system" | "unknown";
     capacity_bytes: number | null;
+    /** The part of a shared capacity set aside for the accelerator at boot. */
+    reserved_bytes?: number | null;
   };
   driver: { name: string | null; version: string | null } | null;
   power_limit_watts: number | null;
