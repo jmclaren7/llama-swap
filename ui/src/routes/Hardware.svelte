@@ -63,13 +63,19 @@
     return "Not detected";
   }
 
+  function memoryLabel(memory: HardwareAccelerator["memory"]): string {
+    const capacity = memory.capacity_bytes ? formatCapacity(memory.capacity_bytes) : "Not detected";
+    const reserved = memory.reserved_bytes ? `, ${formatCapacity(memory.reserved_bytes)} of it reserved` : "";
+    return `${capacity} (${titleCase(memory.kind)}${reserved})`;
+  }
+
   function acceleratorSummary(accelerator: HardwareAccelerator): string[] {
     return [
       `Accelerator ${accelerator.index + 1}: ${acceleratorTitle(accelerator)}`,
       `  Type: ${titleCase(accelerator.kind)}`,
       `  Vendor: ${shown(accelerator.vendor)}`,
       `  Architecture: ${shown(accelerator.architecture)}`,
-      `  Memory: ${accelerator.memory.capacity_bytes ? formatCapacity(accelerator.memory.capacity_bytes) : "Not detected"} (${titleCase(accelerator.memory.kind)})`,
+      `  Memory: ${memoryLabel(accelerator.memory)}`,
       `  Driver: ${driverLabel(accelerator)}`,
       `  Power: ${powerLabel(accelerator)}`,
     ];
@@ -185,7 +191,7 @@
                   <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-sm">
                     <dt class="text-muted-foreground">Architecture</dt><dd>{shown(accelerator.architecture)}</dd>
                     <dt class="text-muted-foreground">Memory</dt>
-                    <dd>{accelerator.memory.capacity_bytes ? formatCapacity(accelerator.memory.capacity_bytes) : "Not detected"} ({titleCase(accelerator.memory.kind)})</dd>
+                    <dd>{memoryLabel(accelerator.memory)}</dd>
                     <dt class="text-muted-foreground">Driver</dt><dd>{driverLabel(accelerator)}</dd>
                     <dt class="text-muted-foreground">Power</dt>
                     <dd>{powerLabel(accelerator)}</dd>
