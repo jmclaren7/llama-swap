@@ -100,17 +100,37 @@ func (s *Server) modelsOnEngine(server, build string) []string {
 		if len(args) == 0 {
 			continue
 		}
-		rel, err := filepath.Rel(variant, args[0])
-		if err != nil || !filepath.IsLocal(rel) {
-			continue
-		}
-		first, _, _ := strings.Cut(filepath.ToSlash(rel), "/")
-		if build == "" || first == build {
+		if slices.ContainsFunc(buildsNamed(variant, args[0]), func(named string) bool { return build == "" || named == build }) {
 			used = append(used, id)
 		}
 	}
 	slices.Sort(used)
 	return used
+}
+
+// buildsNamed returns the build directories of a variant that a cmd's
+// program is in, "current" included. The program may be named relative to
+// where llama-swap was started, as process_command.go runs it, or through
+// links, so it is looked at as written and with every link followed.
+func buildsNamed(variant, program string) []string {
+	program, err := filepath.Abs(program)
+	if err != nil {
+		return nil
+	}
+	pairs := [][2]string{{variant, program}}
+	if real, err := filepath.EvalSymlinks(program); err == nil {
+		if dir, err := filepath.EvalSymlinks(variant); err == nil {
+			pairs = append(pairs, [2]string{dir, real})
+		}
+	}
+	var named []string
+	for _, p := range pairs {
+		if rel, err := filepath.Rel(p[0], p[1]); err == nil && filepath.IsLocal(rel) {
+			first, _, _ := strings.Cut(filepath.ToSlash(rel), "/")
+			named = append(named, first)
+		}
+	}
+	return named
 }
 
 func (s *Server) accelerators() []hw.Accelerator {

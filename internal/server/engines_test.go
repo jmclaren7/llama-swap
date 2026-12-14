@@ -70,6 +70,38 @@ func llamaReleases(t *testing.T) *httptest.Server {
 	return srv
 }
 
+func TestServer_EngineUsedByPath(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses links")
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	variant := filepath.Join(root, "engines", "llama.cpp", "vulkan")
+	for _, build := range []string{"b100", "b200"} {
+		require.NoError(t, os.MkdirAll(filepath.Join(variant, build), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(variant, build, "llama-server"), nil, 0o755))
+	}
+	require.NoError(t, os.Symlink("b200", filepath.Join(variant, "current")))
+	require.NoError(t, os.Symlink(filepath.Join(root, "engines"), filepath.Join(root, "link")))
+	require.NoError(t, os.Symlink(filepath.Join(variant, "b100", "llama-server"), filepath.Join(root, "my-server")))
+	t.Chdir(root)
+
+	for program, want := range map[string][]string{
+		filepath.Join(variant, "current", "llama-server"):              {"current", "b200"},
+		"./engines/llama.cpp/vulkan/current/llama-server":              {"current", "b200"},
+		"engines/llama.cpp/vulkan/b100/llama-server":                   {"b100", "b100"},
+		filepath.Join(root, "link/llama.cpp/vulkan/b100/llama-server"): {"b100"},
+		"./my-server": {"b100"},
+		filepath.Join(variant, "b999", "llama-server"):  {"b999"},
+		filepath.Join(variant+"-old", "b100", "server"): nil,
+		"engines/llama.cpp/cpu/current/llama-server":    nil,
+		"llama-server":          nil,
+		"/usr/bin/llama-server": nil,
+	} {
+		assert.Equal(t, want, buildsNamed(variant, program), program)
+	}
+}
+
 func TestServer_EnginesAPI(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("llama.cpp builds are not installed on Windows")
