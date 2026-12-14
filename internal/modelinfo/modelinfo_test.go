@@ -252,3 +252,89 @@ func TestModelInfo_Options(t *testing.T) {
 	_, ok := modelinfo.FindOption("log-file")
 	assert.False(t, ok)
 }
+
+func TestModelInfo_Projector(t *testing.T) {
+	dir := t.TempDir()
+	files := modelinfo.NewFiles()
+	write := func(name string, pairs ...pair) modelinfo.File {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		gguftest.Write(t, path, pairs...)
+		f, ok := files.Read(path)
+		require.True(t, ok)
+		return f
+	}
+
+	model := write("Qwen4-35B-A3B-UD-Q6_K.gguf",
+		pair{Key: "general.architecture", Value: "qwen4exp"},
+		pair{Key: "general.name", Value: "Qwen4-35B-A3B"},
+		pair{Key: "qwen4exp.embedding_length", Value: uint32(2048)},
+	)
+	renamed := write("abliterated.gguf",
+		pair{Key: "general.architecture", Value: "qwen4exp"},
+		pair{Key: "general.name", Value: "Model"},
+		pair{Key: "qwen4exp.embedding_length", Value: uint32(2048)},
+	)
+	wide := write("gemma-4-31B-it-Q4_K.gguf",
+		pair{Key: "general.architecture", Value: "gemma4"},
+		pair{Key: "general.name", Value: "Gemma-4 31B IT (QAT)"},
+		pair{Key: "general.basename", Value: "gemma-4-31B-it"},
+		pair{Key: "gemma4.embedding_length", Value: uint32(5376)},
+	)
+	projector := write("mmproj-F16.gguf",
+		pair{Key: "general.architecture", Value: "clip"},
+		pair{Key: "general.type", Value: "mmproj"},
+		pair{Key: "general.name", Value: "Qwen4-35B-A3B"},
+		pair{Key: "clip.projector_type", Value: "qwen3vl_merger"},
+		pair{Key: "clip.vision.projection_dim", Value: uint32(2048)},
+	)
+	gemmaProjector := write("gemma-mmproj-F16.gguf",
+		pair{Key: "general.architecture", Value: "clip"},
+		pair{Key: "general.name", Value: "Gemma-4-31B-It"},
+		pair{Key: "clip.vision.projector_type", Value: "gemma4v"},
+		pair{Key: "clip.vision.projection_dim", Value: uint32(5376)},
+	)
+
+	assert.Equal(t, 2048, model.EmbeddingLength)
+	assert.Equal(t, modelinfo.KindProjector, projector.Kind)
+	assert.Equal(t, 2048, projector.ProjectionDim)
+	assert.Equal(t, "qwen3vl_merger", projector.ProjectorType)
+	assert.Zero(t, projector.EmbeddingLength)
+	assert.Equal(t, modelinfo.KindProjector, gemmaProjector.Kind, "the clip architecture alone marks a projector")
+	assert.Equal(t, "gemma4v", gemmaProjector.ProjectorType)
+
+	for name, tc := range map[string]struct {
+		model, projector modelinfo.File
+		fit, reason      string
+	}{
+		"made for the model":              {model, projector, modelinfo.FitYes, ""},
+		"matched by the base name":        {wide, gemmaProjector, modelinfo.FitYes, ""},
+		"same width under another name":   {renamed, projector, modelinfo.FitMaybe, "made for Qwen4-35B-A3B"},
+		"another width cannot be loaded":  {wide, projector, modelinfo.FitNo, "made for a model 2048 wide, this one is 5376"},
+		"a model is not a projector file": {model, renamed, modelinfo.FitNo, "not a projector file"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fit, reason := modelinfo.ProjectorFit(tc.model, tc.projector)
+			assert.Equal(t, tc.fit, fit)
+			assert.Equal(t, tc.reason, reason)
+		})
+	}
+
+	t.Run("the cmd's projector", func(t *testing.T) {
+		m := modelinfo.Describe("/bin/llama-server -m "+filepath.Join(dir, "abliterated.gguf")+" -mm /x/a.gguf --mmproj /x/b.gguf", files)
+		require.NotNil(t, m)
+		assert.Equal(t, "/x/b.gguf", m.Projector)
+		assert.Equal(t, []string{"vision"}, m.Capabilities)
+
+		m = modelinfo.Describe("/bin/llama-server -m "+filepath.Join(dir, "abliterated.gguf"), files)
+		assert.Empty(t, m.Projector)
+		assert.Empty(t, m.Capabilities)
+	})
+
+	for _, ok := range [][2]string{{"mmproj-offload", "off"}, {"image-max-tokens", "1024"}, {"image-min-tokens", "64"}} {
+		o, found := modelinfo.FindOption(ok[0])
+		require.True(t, found, ok[0])
+		_, err := o.Normalize(ok[1])
+		assert.NoError(t, err, ok)
+	}
+}

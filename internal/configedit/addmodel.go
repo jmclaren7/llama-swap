@@ -10,6 +10,7 @@ import (
 	"unicode"
 
 	"github.com/mostlygeek/llama-swap/internal/config"
+	"github.com/mostlygeek/llama-swap/internal/modelinfo"
 	"gopkg.in/yaml.v3"
 )
 
@@ -74,6 +75,9 @@ type Addition struct {
 	// Options sets llama-server options from the modelinfo catalog in the
 	// copied cmd. An empty value takes the argument out.
 	Options map[string]string
+	// Projector is the vision projector's path as it goes into the cmd. Nil
+	// leaves the copied cmd's projector, "" takes it out.
+	Projector *string
 	// Check sees the new model as the loader produced it, before anything
 	// is written.
 	Check func(config.ModelConfig) error
@@ -273,6 +277,9 @@ type rewrite struct {
 	// scalars are one-line keys to set, such as ttl, as YAML text.
 	scalars map[string]string
 	options map[string]string
+	// projector sets the cmd's vision projector when not nil; "" takes it
+	// out.
+	projector *string
 	// id names the model in error messages.
 	id string
 }
@@ -333,10 +340,17 @@ func (b *block) apply(r rewrite) ([]string, error) {
 				text = text[:loc[2]] + r.modelArg + text[loc[3]:]
 				lines = append(lines[:own:own], strings.Split(text, "\n")...)
 			}
-			if len(r.options) > 0 {
-				if s.value.Kind != yaml.ScalarNode {
-					return nil, fmt.Errorf("%w: cmd is not text", ErrUnsupported)
+			if (len(r.options) > 0 || r.projector != nil) && s.value.Kind != yaml.ScalarNode {
+				return nil, fmt.Errorf("%w: cmd is not text", ErrUnsupported)
+			}
+			if r.projector != nil {
+				tail, err := setCmdArgument(lines[own:], s.value.Style, modelinfo.ProjectorFlags, *r.projector)
+				if err != nil {
+					return nil, err
 				}
+				lines = append(lines[:own:own], tail...)
+			}
+			if len(r.options) > 0 {
 				tail, err := setCmdOptions(lines[own:], s.value.Style, r.options)
 				if err != nil {
 					return nil, err
@@ -456,6 +470,9 @@ func (a Addition) validate() error {
 	if err := checkLabel("capacity note", a.CapacityNote, 200); err != nil {
 		return err
 	}
+	if err := checkProjectorArg(a.Projector); err != nil {
+		return err
+	}
 	return checkSettings(a.Capacities, a.TTL)
 }
 
@@ -549,6 +566,7 @@ func (e *Editor) AddModel(a Addition, write bool) (Added, error) {
 	body, err := tpl.apply(rewrite{
 		fresh: true, id: a.From, name: &a.Name, description: &a.Description, modelArg: a.ModelArg,
 		capacities: a.Capacities, capacityNote: a.CapacityNote, scalars: ttlScalar(a.TTL), options: options,
+		projector: a.Projector,
 	})
 	if err != nil {
 		return Added{}, err
@@ -592,6 +610,9 @@ func (e *Editor) AddModel(a Addition, write bool) (Added, error) {
 		return Added{}, fmt.Errorf("internal error: adding %q would have changed model %q", a.ID, a.From)
 	}
 	if err := checkOptions(model.Cmd, options); err != nil {
+		return Added{}, fmt.Errorf("%w: %v", ErrUnsupported, err)
+	}
+	if err := checkProjector(model.Cmd, a.Projector); err != nil {
 		return Added{}, fmt.Errorf("%w: %v", ErrUnsupported, err)
 	}
 	if a.Check != nil {

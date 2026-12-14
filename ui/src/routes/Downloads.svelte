@@ -418,6 +418,8 @@
                   {/if}
                   {#if file.used_by.length > 0}
                     <span>Used by {file.used_by.join(", ")}</span>
+                  {:else if file.info?.kind === "projector"}
+                    <span>Not loaded by a model. Choose it on a model's Settings tab to give that model image input.</span>
                   {:else if !file.partial}
                     <span>Not in the configuration</span>
                   {/if}

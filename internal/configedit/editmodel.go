@@ -28,6 +28,9 @@ type Settings struct {
 	Capacities  []Capacity `json:"capacities"`
 	// Options are the llama-server options the cmd sets, by catalog key.
 	Options map[string]string `json:"options"`
+	// Projector is the vision projector the cmd loads, macros expanded, or
+	// "" when it loads none.
+	Projector string `json:"projector"`
 }
 
 // Update changes a model in place. A nil field is left as it is.
@@ -43,6 +46,12 @@ type Update struct {
 	// Options sets llama-server options from the modelinfo catalog in the
 	// cmd. An empty value takes the argument out.
 	Options map[string]string
+	// Projector is the vision projector's path as it goes into the cmd. Nil
+	// leaves the cmd's projector, "" takes it out.
+	Projector *string
+	// Check sees the model as the loader produced it, before anything is
+	// written.
+	Check func(config.ModelConfig) error
 }
 
 // Changed is the outcome of an update or a removal.
@@ -90,6 +99,7 @@ func (e *Editor) ModelSettings(id string) (Settings, error) {
 	if options := modelinfo.ParseCmd(model.Cmd).Options(); options != nil {
 		s.Options = options
 	}
+	s.Projector, _ = ProjectorArg(model.Cmd)
 	b, err := findBlock(files, id)
 	if err != nil {
 		s.Reason = err.Error()
@@ -177,6 +187,9 @@ func (e *Editor) UpdateModel(u Update, write bool) (Changed, error) {
 	if err := checkSettings(u.Capacities, u.TTL); err != nil {
 		return Changed{}, err
 	}
+	if err := checkProjectorArg(u.Projector); err != nil {
+		return Changed{}, err
+	}
 	options, err := normalizeOptions(u.Options)
 	if err != nil {
 		return Changed{}, err
@@ -196,7 +209,7 @@ func (e *Editor) UpdateModel(u Update, write bool) (Changed, error) {
 	}
 	body, err := b.apply(rewrite{
 		id: u.ID, name: u.Name, description: u.Description, capacities: u.Capacities,
-		capacityNote: u.CapacityNote, scalars: ttlScalar(u.TTL), options: options,
+		capacityNote: u.CapacityNote, scalars: ttlScalar(u.TTL), options: options, projector: u.Projector,
 	})
 	if err != nil {
 		return Changed{}, err
@@ -216,6 +229,15 @@ func (e *Editor) UpdateModel(u Update, write bool) (Changed, error) {
 	out.After = strings.Join(text, "\n")
 	out.Changed = out.After != out.Before
 	if !out.Changed {
+		// Nothing to write, but the request may still not be met: a macro
+		// can supply what the model's own lines do not.
+		cmd := before.Models[u.ID].Cmd
+		if err := checkOptions(cmd, options); err != nil {
+			return Changed{}, fmt.Errorf("%w: %v", ErrUnsupported, err)
+		}
+		if err := checkProjector(cmd, u.Projector); err != nil {
+			return Changed{}, fmt.Errorf("%w: %v", ErrUnsupported, err)
+		}
 		return out, nil
 	}
 	f.apply([]edit{{line: b.keyLine + 1, remove: b.end - b.keyLine - 1, insert: insert}})
@@ -234,6 +256,14 @@ func (e *Editor) UpdateModel(u Update, write bool) (Changed, error) {
 	}
 	if err := checkOptions(model.Cmd, options); err != nil {
 		return Changed{}, fmt.Errorf("%w: %v", ErrUnsupported, err)
+	}
+	if err := checkProjector(model.Cmd, u.Projector); err != nil {
+		return Changed{}, fmt.Errorf("%w: %v", ErrUnsupported, err)
+	}
+	if u.Check != nil {
+		if err := u.Check(model); err != nil {
+			return Changed{}, fmt.Errorf("%w: %v", ErrUnsupported, err)
+		}
 	}
 	switch {
 	case u.Name != nil && model.Name != *u.Name:

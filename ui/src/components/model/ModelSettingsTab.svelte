@@ -11,6 +11,7 @@
     listModelOptions,
     optionChanges,
     optionProblem,
+    projectorBase,
     removeModel,
     updateModel,
     type ModelChange,
@@ -20,6 +21,7 @@
   } from "../../lib/configApi";
   import { DownloadError, fetchDownloads, type ModelDraft } from "../../lib/downloadsApi";
   import ModelOptionsForm from "./ModelOptionsForm.svelte";
+  import ProjectorField from "./ProjectorField.svelte";
   import AddModelPanel from "../downloads/AddModelPanel.svelte";
 
   interface Props {
@@ -41,6 +43,8 @@
   let optionValues = $state<Record<string, string>>({});
   // What the form started from, so only what the user changed is sent.
   let baseOptions = $state<Record<string, string>>({});
+  let projector = $state("");
+  let baseProjector = $state("");
 
   let preview = $state<ModelChange | null>(null);
   let problem = $state("");
@@ -92,6 +96,7 @@
     if (Object.keys(pools).length > 0) update.capacities = pools;
     const options = optionChanges(baseOptions, optionValues);
     if (Object.keys(options).length > 0) update.options = options;
+    if (projector !== baseProjector) update.projector = projector;
     return update;
   }
 
@@ -106,6 +111,8 @@
     capacities = Object.fromEntries(got.capacities.map((c) => [c.pool, String(c.value)]));
     baseOptions = { ...got.options };
     optionValues = { ...baseOptions };
+    baseProjector = projectorBase(got.projector, got.projectors?.current ?? "");
+    projector = baseProjector;
     preview = null;
     problem = "";
   }
@@ -294,6 +301,15 @@
               />
             </div>
           {/each}
+          {#if model.info}
+            <ProjectorField
+              bind:value={projector}
+              base={baseProjector}
+              choices={settings.projectors?.choices}
+              idPrefix="model-settings"
+              onchange={edited}
+            />
+          {/if}
           <button type="submit" class="hidden" tabindex="-1" aria-hidden="true"></button>
         </form>
 

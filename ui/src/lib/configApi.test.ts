@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { featuredOptions, groupOptions, optionChanges, optionChoices, optionProblem, type ModelOption } from "./configApi";
+import {
+  featuredOptions,
+  groupOptions,
+  isOutsideProjector,
+  optionChanges,
+  optionChoices,
+  optionProblem,
+  projectorBase,
+  projectorLabel,
+  type ModelOption,
+  type ProjectorChoice,
+} from "./configApi";
 
 const ctx: ModelOption = { key: "ctx-size", group: "Context and slots", label: "Context size", kind: "int", flags: ["--ctx-size", "-c"], min: 0, max: 4194304 };
 const lazy: ModelOption = {
@@ -65,5 +76,30 @@ describe("model options", () => {
     expect(optionProblem(temp, "0.7")).toBe("");
     expect(optionProblem(temp, "hot")).toContain("number");
     expect(optionProblem(lazy, "anything")).toBe("");
+  });
+});
+
+describe("vision projectors", () => {
+  const made: ProjectorChoice = { file: "qwen4/mmproj-F16.gguf", name: "Qwen4-35B-A3B", size: 899283200, fit: "yes" };
+  const other: ProjectorChoice = { file: "mmproj-other.gguf", size: 1, fit: "maybe", note: "made for Qwen3.6-35B-A3B" };
+  const wide: ProjectorChoice = { file: "gemma/mmproj-F16.gguf", size: 1, fit: "no", note: "made for a model 5376 wide, this one is 2048" };
+
+  it("says how each file fits the model", () => {
+    expect(projectorLabel(made)).toBe("qwen4/mmproj-F16.gguf (made for this model)");
+    expect(projectorLabel(other)).toBe("mmproj-other.gguf (made for Qwen3.6-35B-A3B)");
+    expect(projectorLabel({ ...other, note: undefined })).toBe("mmproj-other.gguf");
+    expect(projectorLabel(wide)).toBe("gemma/mmproj-F16.gguf (does not fit: made for a model 5376 wide, this one is 2048)");
+  });
+
+  it("starts from the file in the models directory, else the path the cmd names", () => {
+    expect(projectorBase("/opt/ai/models/qwen4/mmproj-F16.gguf", "qwen4/mmproj-F16.gguf")).toBe("qwen4/mmproj-F16.gguf");
+    expect(projectorBase("/elsewhere/mmproj.gguf", "")).toBe("/elsewhere/mmproj.gguf");
+    expect(projectorBase("", "")).toBe("");
+  });
+
+  it("tells a projector kept from elsewhere from one that can be picked", () => {
+    expect(isOutsideProjector("/elsewhere/mmproj.gguf", [made, wide])).toBe(true);
+    expect(isOutsideProjector("qwen4/mmproj-F16.gguf", [made, wide])).toBe(false);
+    expect(isOutsideProjector("", [made])).toBe(false);
   });
 });

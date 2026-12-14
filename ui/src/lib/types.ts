@@ -45,12 +45,19 @@ export interface ModelFileInfo {
   experts_used?: number;
   mtp_head?: boolean;
   ngram_size?: number;
+  // width of a model's token embeddings; a projector fits when it projects to it
+  embedding_length?: number;
+  // set for a projector
+  projection_dim?: number;
+  projector_type?: string;
   features?: ModelFeature[];
 }
 
 // What a model's file and cmd say about it, known without loading it.
 export interface ModelInfo {
   path?: string;
+  // the vision projector the cmd loads beside the model
+  projector?: string;
   file?: ModelFileInfo;
   context?: number;
   // capabilities the cmd turns on: expected, not confirmed by the server

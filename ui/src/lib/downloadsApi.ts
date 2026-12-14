@@ -1,4 +1,5 @@
 import { apiFetch } from "./uiAuth";
+import type { ProjectorChoice } from "./configApi";
 import type { ModelFileInfo } from "./types";
 
 export type JobState = "queued" | "downloading" | "verifying" | "done" | "failed" | "cancelled";
@@ -234,6 +235,13 @@ export interface ModelDraft {
   description: string;
   capacities: DraftCapacity[];
   templates: ModelTemplate[];
+  /** The vision projector the new model loads, relative to the models directory; "" for none. */
+  projector: string;
+  /** Set instead when that projector lies outside the models directory. */
+  projector_path?: string;
+  /** Says when the copied model's projector was left out. */
+  projector_note?: string;
+  projectors: ProjectorChoice[];
   source?: string;
   block?: string;
   /** Why the draft cannot be saved as it is. */
@@ -252,6 +260,8 @@ export interface AddModelRequest {
   ttl?: number;
   /** llama-server options to set in the copied cmd, by option key. "" takes one out. */
   options?: Record<string, string>;
+  /** A projector file relative to the models directory, or "" for none; left out, the copied model's. */
+  projector?: string;
 }
 
 async function postModel(path: string, request: AddModelRequest, signal?: AbortSignal): Promise<ModelDraft> {

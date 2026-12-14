@@ -15,6 +15,7 @@
   import { listModelOptions, optionChanges, optionProblem, type ModelOption } from "../../lib/configApi";
   import { models } from "../../stores/api";
   import ModelOptionsForm from "../model/ModelOptionsForm.svelte";
+  import ProjectorField from "../model/ProjectorField.svelte";
 
   interface Props {
     /** Path of the file, relative to the models directory. */
@@ -42,6 +43,10 @@
   let ttl = $state("");
   let optionValues = $state<Record<string, string>>({});
   let catalog = $state<ModelOption[]>([]);
+  // The projector the server suggests for the copied model, and the one
+  // chosen. Only a choice that differs is sent, so a plain copy stays one.
+  let suggestedProjector = $state("");
+  let projector = $state("");
 
   // What the copied model's cmd sets and its ttl: the starting point for the
   // options, and what a value has to differ from to be sent.
@@ -78,6 +83,7 @@
     if (/^\d+$/.test(ttl.trim()) && Number(ttl.trim()) !== baseTTL) wanted.ttl = Number(ttl.trim());
     const options = optionChanges(baseOptions, optionValues);
     if (Object.keys(options).length > 0) wanted.options = options;
+    if (projector !== suggestedProjector) wanted.projector = projector;
     return wanted;
   }
 
@@ -109,6 +115,8 @@
         adoptTemplate(got.from);
         description = got.description;
         capacities = Object.fromEntries(got.capacities.map((c) => [c.pool, String(c.value)]));
+        suggestedProjector = got.projector || got.projector_path || "";
+        projector = suggestedProjector;
       }
     } catch (cause) {
       if (mine !== sequence) return;
@@ -243,6 +251,13 @@
           <span class="text-xs text-muted-foreground">seconds idle; 0 keeps it loaded</span>
         </div>
       </div>
+
+      {#if draft.from}
+        <ProjectorField bind:value={projector} base={suggestedProjector} choices={draft.projectors} idPrefix="add-model" onchange={edited} />
+        {#if draft.projector_note && projector === suggestedProjector}
+          <p class="text-xs text-amber-700 sm:col-span-2 dark:text-amber-400">{draft.projector_note}</p>
+        {/if}
+      {/if}
 
       <!-- Enter in a field saves, like the button below. -->
       <button type="submit" class="hidden" tabindex="-1" aria-hidden="true"></button>

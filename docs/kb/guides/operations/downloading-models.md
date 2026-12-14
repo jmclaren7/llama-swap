@@ -20,7 +20,9 @@ The directory must exist and be writable by the account llama-swap runs as.
 In the web UI, open **Downloads**. Type `owner/repo`, `owner/repo:Q4_K_M` or
 paste a huggingface.co link, press **List files**, and press **Download** next
 to a model. A split GGUF is one entry and all its parts are fetched. Vision
-projectors (`mmproj`) are listed apart from models.
+projectors (`mmproj`) are listed apart from models. A model takes images only
+with its projector, so download that too and choose it in the model's
+**Vision projector** field (see `guides/configuration/editing-models`).
 
 The API does the same:
 
@@ -91,6 +93,9 @@ adding `Qwen3-0.6B-Q8_0.gguf` writes this directly below it, in the same file:
   is set in the copied `cmd`. Adding the same file twice with different
   options gives it two configurations, for example an n-gram table on disk
   and in RAM. See `guides/configuration/editing-models`.
+- **Vision projector:** the copied model's projector comes along, unless it
+  cannot fit the new file. The panel lists the projector files in the models
+  directory, so another one, or none, can be chosen.
 - **`capacities`:** the copied numbers belong to another file. With one pool,
   the page suggests the copied value moved by the difference in file size (in
   MiB, rounded up to the next 100), and you can type another. The line is
@@ -112,9 +117,10 @@ $ curl -X POST http://localhost:8080/api/config/models \
 ```
 
 Only `file` is required. `from`, `id`, `name`, `description` and `capacities`
-(`{"pool": 1234}`) take the suggested values when left out. `ttl` and
-`options` (`{"lazy-mode": "on"}`, keys from `GET /api/config/options`) replace
-what the copied model has.
+(`{"pool": 1234}`) take the suggested values when left out. `ttl`,
+`options` (`{"lazy-mode": "on"}`, keys from `GET /api/config/options`) and
+`projector` (a projector file relative to the models directory, or `""` for
+none) replace what the copied model has.
 
 ## How a download behaves
 

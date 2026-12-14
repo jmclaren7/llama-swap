@@ -21,6 +21,18 @@ type apiUpdateModel struct {
 	// Options sets llama-server options from the catalog, by option key. An
 	// empty value takes the argument out of the cmd.
 	Options map[string]string `json:"options"`
+	// Projector names a vision projector file in the models directory, by
+	// its path relative to it, to load beside the model. "" takes the
+	// projector out of the cmd.
+	Projector *string `json:"projector"`
+}
+
+// apiModelSettings is the answer to GET /api/config/models/{model}.
+type apiModelSettings struct {
+	configedit.Settings
+	// Projectors is absent when llama-swap runs without -models-dir, which
+	// is where a projector is picked from.
+	Projectors *apiProjectors `json:"projectors,omitempty"`
 }
 
 type apiModelOptions struct {
@@ -66,7 +78,14 @@ func (s *Server) handleAPIGetModelConfig(w http.ResponseWriter, r *http.Request)
 		s.modelEditError(w, r, "read a model", err)
 		return
 	}
-	writeJSON(w, settings)
+	out := apiModelSettings{Settings: settings}
+	if m := s.downloads.Load(); m != nil {
+		file, _ := configedit.ModelArg(s.cfg.Models[id].Cmd)
+		if choices, err := s.projectorChoices(m, file); err == nil {
+			out.Projectors = &apiProjectors{Current: inModelsDir(m, settings.Projector), Choices: choices}
+		}
+	}
+	writeJSON(w, out)
 }
 
 func (s *Server) handleAPIUpdateModelConfig(w http.ResponseWriter, r *http.Request) {
@@ -81,8 +100,7 @@ func (s *Server) handleAPIUpdateModelConfig(w http.ResponseWriter, r *http.Reque
 		swaputil.SendResponse(w, r, http.StatusBadRequest, `expected a JSON body like {"ttl": 600, "options": {"ctx-size": "65536"}}`)
 		return
 	}
-	write := !dryRun(r)
-	changed, err := editor.UpdateModel(configedit.Update{
+	update := configedit.Update{
 		ID:           id,
 		Name:         req.Name,
 		Description:  req.Description,
@@ -90,7 +108,24 @@ func (s *Server) handleAPIUpdateModelConfig(w http.ResponseWriter, r *http.Reque
 		Capacities:   req.Capacities,
 		CapacityNote: "set in the web UI on " + time.Now().Format("2006-01-02") + ", not measured",
 		Options:      req.Options,
-	}, write)
+		Projector:    req.Projector,
+	}
+	if req.Projector != nil && *req.Projector != "" {
+		m := s.downloads.Load()
+		if m == nil {
+			swaputil.SendResponse(w, r, http.StatusForbidden, projectorsDisabled)
+			return
+		}
+		written, file := s.modelArgs(editor, id)
+		arg, abs, err := s.projectorArg(m, *req.Projector, written, file)
+		if err != nil {
+			s.modelEditError(w, r, "change a model", err)
+			return
+		}
+		update.Projector, update.Check = &arg, projectorCheck(abs)
+	}
+	write := !dryRun(r)
+	changed, err := editor.UpdateModel(update, write)
 	if err != nil {
 		s.modelEditError(w, r, "change a model", err)
 		return
