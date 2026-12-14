@@ -406,15 +406,16 @@ After a rebase, look for new workflows and switch off the ones that do not
 belong: `gh workflow list --all`, `gh workflow disable <file>`.
 
 `release.yml` skips the step that updates upstream's Homebrew tap. It is the
-one workflow file the fork changes, along with a fixed `project_name` in
-`.goreleaser.yaml`.
+one workflow file the fork changes: it also reads the fork's notes from
+`changelog/fork/`. `.goreleaser.yaml` has a fixed `project_name`, and `make
+test-all` includes the `changelog` package.
 
 ## Releasing
 
 Versions are `v<upstream version>-fork.<n>`, such as `v282-fork.6`.
 
-1. Write `changelog/<tag>.md` on `main`. Its first line is a heading, and the
-   rest becomes the release notes. The build stops without it.
+1. Write `changelog/fork/<tag>.md` on `main`. Its first line is a heading, and
+   the rest becomes the release notes. The build stops without it.
 2. Push the tag. GitHub builds every platform and publishes the archives with
    their checksums.
 3. Check that `scripts/install.sh` finds the release.
