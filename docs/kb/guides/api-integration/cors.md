@@ -119,6 +119,10 @@ reach the port can still use the web UI; require a key for that. See
 
 ## What goes wrong
 
+**`403` after typing `/unload` in the address bar.** Over plain http a browser
+does not say whether you typed an address or a page opened it. Use **Unload
+All** on the Models page, or `curl http://host:8080/unload`.
+
 **`403 forbidden: this request came from a page on another address` in the web
 UI.** A reverse proxy is replacing the `Host` header, so llama-swap cannot tell
 that the page is its own. This shows up over plain http; nginx does it unless

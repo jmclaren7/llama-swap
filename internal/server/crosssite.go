@@ -77,7 +77,10 @@ func sentOwnKey(r *http.Request) bool {
 //
 // Sec-Fetch-Site is the exact answer, but browsers leave it out when the
 // server is reached over plain http on a LAN address. They still send Origin
-// on everything but a plain GET, and usually a Referer on that.
+// on everything but a plain GET, and usually a Referer on that. A page can
+// hold the Referer back, so a GET from a browser that says nothing about where
+// it came from counts as cross-site. That also refuses an address typed over
+// plain http, which looks the same.
 func crossSiteOrigin(r *http.Request) (from string, cross bool) {
 	source := r.Header.Get("Origin")
 	if source == "" {
@@ -95,7 +98,9 @@ func crossSiteOrigin(r *http.Request) (from string, cross bool) {
 		return "", false
 	case "":
 		if source == "" {
-			return "", false
+			// Every browser's User-Agent starts this way, and a page cannot
+			// change it on an image or a link.
+			return from, r.Method == http.MethodGet && strings.HasPrefix(r.UserAgent(), "Mozilla/")
 		}
 		return from, err != nil || !strings.EqualFold(u.Host, r.Host)
 	default:

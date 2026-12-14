@@ -18,8 +18,10 @@ import (
 
 func TestServer_CrossSiteOrigin(t *testing.T) {
 	const host = "ai.example:8080"
+	const browser = "Mozilla/5.0 (X11; Linux x86_64)"
 	for name, tc := range map[string]struct {
 		site, origin, referer string
+		get, agent            string
 		cross                 bool
 	}{
 		"curl sends none of the headers":        {},
@@ -35,12 +37,19 @@ func TestServer_CrossSiteOrigin(t *testing.T) {
 		"an image on another site":              {site: "cross-site", cross: true},
 		"an image, seen only by its referer":    {referer: "https://evil.example/page", cross: true},
 		"a link from the web UI":                {referer: "http://ai.example:8080/ui/"},
+		"an image that hides its referer":       {get: "/unload", agent: browser, cross: true},
+		"an address typed on localhost":         {get: "/unload", agent: browser, site: "none"},
+		"a script that reads /unload":           {get: "/unload", agent: "curl/8.5.0"},
+		"a post without an origin":              {agent: browser},
 		"fetch metadata wins over a fake match": {site: "cross-site", origin: "http://ai.example:8080", cross: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := httptest.NewRequest(http.MethodPost, "/api/models/unload", nil)
+			if tc.get != "" {
+				r = httptest.NewRequest(http.MethodGet, tc.get, nil)
+			}
 			r.Host = host
-			for header, value := range map[string]string{"Sec-Fetch-Site": tc.site, "Origin": tc.origin, "Referer": tc.referer} {
+			for header, value := range map[string]string{"User-Agent": tc.agent, "Sec-Fetch-Site": tc.site, "Origin": tc.origin, "Referer": tc.referer} {
 				if value != "" {
 					r.Header.Set(header, value)
 				}
