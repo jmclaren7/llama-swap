@@ -92,6 +92,9 @@ type Accelerator struct {
 type AcceleratorMemory struct {
 	Kind          string  `json:"kind"`
 	CapacityBytes *uint64 `json:"capacity_bytes"`
+	// ReservedBytes is the part of a shared capacity that is set aside for
+	// the accelerator at boot, so the system cannot use it.
+	ReservedBytes *uint64 `json:"reserved_bytes,omitempty"`
 }
 
 type Driver struct {

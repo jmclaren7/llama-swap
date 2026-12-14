@@ -87,7 +87,9 @@ Accelerator memory uses one of four kinds:
 - `dedicated`: memory owned by the accelerator.
 - `unified`: one coherent pool shared by CPU and accelerator, such as Apple
   unified memory.
-- `shared_system`: system memory that the accelerator may borrow.
+- `shared_system`: system memory that the accelerator may borrow. On an AMD APU
+  the capacity is the part reserved at boot plus what the driver may map (GTT),
+  and `reserved_bytes` is the reserved part.
 - `unknown`: the memory relationship could not be determined.
 
 Do not add unified or shared-system capacity to total system memory. Those

@@ -202,6 +202,18 @@ func detectDRMSysfsFrom(sysfsRoot, driRoot string) ([]detectedAccelerator, error
 			memory.Kind = "dedicated"
 			memory.CapacityBytes = uint64Ptr(memoryBytes)
 		}
+		switch vendor {
+		case "AMD":
+			if shared, ok := amdAPUMemory(devicePath); ok {
+				memory = shared
+			}
+		case "NVIDIA":
+			// Its driver never gives the size here, so a missing one says
+			// nothing. nvidia-smi answers when the card does.
+			if memoryBytes == 0 {
+				memory.Kind = "unknown"
+			}
+		}
 		driverName := ""
 		if driverPath, err := filepath.EvalSymlinks(filepath.Join(devicePath, "driver")); err == nil {
 			driverName = filepath.Base(driverPath)
