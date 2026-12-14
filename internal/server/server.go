@@ -501,7 +501,8 @@ func (s *Server) routes() {
 	modelChain := chain.New(modelMWs...)
 
 	mux := http.NewServeMux()
-	rt := newRouteTable(mux, CreateAuthMiddleware(s.authHooks, s.grantHooks, s.logs.ProxyLogs), s.logs.ProxyLogs)
+	rt := newRouteTable(mux, CreateAuthMiddleware(s.authHooks, s.grantHooks, s.logs.ProxyLogs),
+		createCrossSiteGuard(s.cfg.Security.CORS, s.logs.ProxyLogs), s.logs.ProxyLogs)
 	dispatch := http.HandlerFunc(s.localPeerHandler)
 
 	for _, path := range modelPostJSONRoutes {
