@@ -26,7 +26,7 @@
 
 <div class="flex flex-col gap-1 sm:col-span-2">
   <Label for={id} class="text-xs">
-    Vision projector
+    Projector
     {#if value !== base}
       <span class="text-primary" title="Differs from what the cmd loads now">•</span>
     {/if}
@@ -56,16 +56,16 @@
     </select>
     <span class="text-muted-foreground text-xs">
       {#if chosen && value !== base}
-        Gives the model image input. It is loaded beside the model and takes at least its own size in memory ({formatBytes(
+        Gives the model image or audio input. It is loaded beside the model and takes at least its own size in memory ({formatBytes(
           chosen.size,
         )}), so raise the capacity to match.
       {:else if chosen?.fit === "maybe"}
-        This projector has the right size for the model but was not made for it, so images may be read badly.
+        This projector has the right size for the model but was not made for it, so its input may be read badly.
       {:else if list.length === 0}
-        No projector file is in the models directory. A model that takes images has one in its repository, listed under
-        Vision projectors on the Downloads page.
+        No projector file is in the models directory. A model that takes images or audio has one in its repository,
+        listed under Projectors on the Downloads page.
       {:else}
-        The file a model needs to take images, loaded with <code class="font-mono">--mmproj</code>.
+        The file a model needs to take images or audio, loaded with <code class="font-mono">--mmproj</code>.
       {/if}
     </span>
   {/if}

@@ -1,10 +1,10 @@
 ---
 title: Changing a model's settings from the web UI and API
-summary: With -edit-config, change a model's name, ttl, capacity, server options, vision projector and image-model files, give one file several configurations, and remove a model.
+summary: With -edit-config, change a model's name, ttl, capacity, server options, projector, image-model files and audio-model defaults, give one file several configurations, and remove a model.
 category: guides
-tags: [edit-config, web-ui, api, models, llama-server, sd-server, image-generation, variants, vision, mmproj, reload]
-config_keys: [models.*.cmd, models.*.ttl, models.*.name, models.*.description, models.*.capacities]
-updated: 2026-12-13
+tags: [edit-config, web-ui, api, models, llama-server, sd-server, audiocpp, image-generation, speech, voice, variants, vision, mmproj, reload]
+config_keys: [models.*.cmd, models.*.ttl, models.*.name, models.*.description, models.*.capacities, models.*.useModelName]
+updated: 2026-12-14
 ---
 
 # Changing a model's settings from the web UI and API
@@ -19,7 +19,7 @@ llama-swap -config config.yaml -watch-config -edit-config -models-dir /srv/model
 
 In the web UI, open a model and go to **Settings**. The form shows the name,
 description, the idle time before unloading (`ttl`), the capacity in each
-pool, the vision projector, and the llama-server options. Each edit is
+pool, the projector, and the options of the model's server. Each edit is
 checked on the server and the block as it would be written is shown before
 **Save** does anything.
 
@@ -61,12 +61,14 @@ value that stays keeps its line and comment as they were.
 
 A model takes images when llama-server loads its vision projector beside it
 (`--mmproj`). The projector is a separate GGUF file. Looking up a repository
-on the **Downloads** page lists it under **Vision projectors**; two
-repositories often use the same file name, so give each a folder.
+on the **Downloads** page lists it under **Projectors**; two repositories
+often use the same file name, so give each a folder. A projector with an
+audio encoder gives a model audio input the same way, and is marked **Audio
+projector**.
 
-Once the file is in the models directory, the **Vision projector** field
-lists it, on a model's Settings tab and in the panel that adds a model. Each
-file is marked by how it fits the model:
+Once the file is in the models directory, the **Projector** field lists it,
+on a model's Settings tab and in the panel that adds a model. Each file is
+marked by how it fits the model:
 
 - **made for this model:** the projector names the same model and projects
   to the width of its embeddings.
@@ -129,6 +131,48 @@ config** on the Downloads page copies an image model's block and swaps its
 `--diffusion-model`. The first image model has to be written by hand; see
 `guides/operations/model-badges` for a working block.
 
+## Audio models
+
+A model whose `cmd` runs audio.cpp's `audiocpp_server` gets that server's
+options: the default voice and language, the output gain and peak limiter,
+the backend, the session mode, threads, and when the server frees the
+model's memory. Their keys start with `audio-`. Such a model takes no
+projector, and an option of another server is refused.
+
+```bash
+curl -X PUT http://localhost:8080/api/config/models/kokoro-82m \
+  -d '{"options": {"audio-voice-id": "af_bella", "audio-output-gain-db": "3"}}'
+```
+
+The default voice is typed: one of the model's voice names, or a blend such
+as `af_heart(1)+af_bella(0.5)`. The field offers the names in the model's
+`capabilities.voices`. It takes letters, digits and `_ . - ( ) +`, nothing
+that could start another argument.
+
+`audiocpp_server` accepts any argument and ignores the ones it does not
+know, so the catalog holds only arguments that were seen to change what the
+server does. `--speaking-rate`, for one, does nothing there; a request sets
+`speed` instead.
+
+Another quant is added as a copy of a model of the same family: the
+`audiocpp.model_spec.family` in the file has to be the copied `--family`.
+`audiocpp_server` answers only to the ID its `cmd` gives the model, and
+llama-swap sends it the name a request asked for. So the copy's `--model-id`
+becomes the new model's ID, unless the copied model has `useModelName`,
+which sends one fixed name whatever was asked for. Set it on a model that
+has aliases:
+
+```yaml
+models:
+  kokoro-82m:
+    cmd: |
+      audiocpp_server --host 127.0.0.1 --port ${PORT} --no-ui --backend vulkan
+      --task tts --family kokoro_tts --model-id kokoro-82m
+      --model /models/kokoro-82m-q8_0.gguf
+    useModelName: kokoro-82m     # so that the alias reaches the server under its ID
+    aliases: [tts-1]
+```
+
 ## Several configurations of one file
 
 A model file can be in the config more than once. On the **Downloads** page
@@ -157,7 +201,7 @@ curl -X DELETE http://localhost:8080/api/config/models/qwen4-ssd
 ```
 
 A field that is left out stays as it is. An option set to `""` is taken out
-of the `cmd`, which leaves it to llama-server's default. `projector` names a
+of the `cmd`, which leaves it to the server's default. `projector` names a
 file relative to the models directory, and `""` takes the projector out.
 `GET` answers with the projector the `cmd` loads and, under `projectors`,
 the files that can be chosen and how each fits. `?dry_run=true`
@@ -171,7 +215,7 @@ after.
   the argument, so taking the model's own line out does not return it to the
   default. Give it a value instead, such as `spec-type: none`.
 - **Image requests fail with "image input is not supported".** The model's
-  `cmd` loads no projector. Choose one in the Vision projector field.
+  `cmd` loads no projector. Choose one in the Projector field.
 - **400: the projector does not fit this model.** It projects to another
   width than the model's embeddings. Download the one from the model's own
   repository.
@@ -180,9 +224,17 @@ after.
   not a projector. Paths outside the directory are never accepted.
 - **403 when choosing a projector.** llama-swap runs without `-models-dir`.
   Taking a projector out works without it.
-- **400: an option of the other server.** `ctx-size` on an image model, or
-  `sd-steps` on a llama-server model. Each model takes the options of the
-  server its `cmd` runs.
+- **400: an option of another server.** `ctx-size` on an image or audio
+  model, or `sd-steps` on a llama-server model. Each model takes the options
+  of the server its `cmd` runs.
+- **"unknown model id" from an audio model's alias.** `audiocpp_server` was
+  sent the alias. Set `useModelName` to the model's `--model-id`.
+- **400: this file is an audio.cpp model.** It was added as a copy of a model
+  that runs another server, or another family. Copy a model that runs
+  `audiocpp_server` with the file's family; the first one is written by hand.
+- **422: the cmd would still name the model.** A macro in the copied `cmd`
+  sets `--model-id`, so the copy cannot get its own. Move it out of the
+  macro, or set `useModelName`.
 - **404: not a finished GGUF or safetensors file in the models directory.**
   A component names a file that is not there, is still downloading, or is a
   vision projector.

@@ -19,8 +19,8 @@ type apiUpdateModel struct {
 	Description *string        `json:"description"`
 	TTL         *int           `json:"ttl"`
 	Capacities  map[string]int `json:"capacities"`
-	// Options sets llama-server options from the catalog, by option key. An
-	// empty value takes the argument out of the cmd.
+	// Options sets options of the model's server from the catalog, by option
+	// key. An empty value takes the argument out of the cmd.
 	Options map[string]string `json:"options"`
 	// Projector names a vision projector file in the models directory, by
 	// its path relative to it, to load beside the model. "" takes the
@@ -43,15 +43,18 @@ type apiModelSettings struct {
 	// absent without -models-dir.
 	ComponentSlots []apiComponentSlot `json:"component_slots,omitempty"`
 	ComponentFiles []apiComponentFile `json:"component_files,omitempty"`
+	// Voices are the voices the config lists for an audio model, which are
+	// the ones its default voice can be picked from.
+	Voices []string `json:"voices,omitempty"`
 }
 
 type apiModelOptions struct {
 	Options []modelinfo.Option `json:"options"`
 }
 
-// handleAPIModelOptions lists the llama-server options the config editor
-// can set. The list does not depend on the config, so it is served whether
-// or not editing is on.
+// handleAPIModelOptions lists the options the config editor can set, for
+// every server it knows. The list does not depend on the config, so it is
+// served whether or not editing is on.
 func (s *Server) handleAPIModelOptions(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, apiModelOptions{Options: modelinfo.Options()})
 }
@@ -100,6 +103,8 @@ func (s *Server) handleAPIGetModelConfig(w http.ResponseWriter, r *http.Request)
 		if m != nil {
 			out.ComponentFiles, _ = s.componentFiles(m)
 		}
+	case settings.Engine == modelinfo.EngineAudio:
+		out.Voices = s.cfg.Models[id].Capabilities.Voices
 	case m != nil:
 		file, _ := configedit.ModelArg(s.cfg.Models[id].Cmd)
 		if choices, err := s.projectorChoices(m, file); err == nil {

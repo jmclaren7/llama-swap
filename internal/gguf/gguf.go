@@ -130,6 +130,12 @@ func (m Metadata) Uint(key string) (uint64, bool) {
 	return 0, false
 }
 
+// Bool returns the boolean stored under key, false when there is none.
+func (m Metadata) Bool(key string) bool {
+	b, _ := m.Values[key].(bool)
+	return b
+}
+
 // Has reports whether key is present, whatever its value.
 func (m Metadata) Has(key string) bool {
 	_, ok := m.Values[key]

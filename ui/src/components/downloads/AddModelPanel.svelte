@@ -15,11 +15,13 @@
   import {
     componentBase,
     componentChanges,
-    imageEngine,
+    engineFeatures,
     listModelOptions,
     optionChanges,
     optionProblem,
+    optionSuggestions,
     optionsForEngine,
+    takesProjector,
     type ModelOption,
   } from "../../lib/configApi";
   import { models } from "../../stores/api";
@@ -67,9 +69,9 @@
   let baseOptions = $derived(template?.info?.options ?? {});
   let baseTTL = $derived(template?.ttl ?? 0);
   // The new model runs the copied model's server, with that server's options.
-  let isImage = $derived(draft?.engine === imageEngine);
   let options = $derived(optionsForEngine(catalog, draft?.engine));
-  let shownFeatures = $derived(isImage ? ["image"] : features);
+  let shownFeatures = $derived(engineFeatures(draft?.engine, template?.info?.capabilities, features));
+  let suggestions = $derived(optionSuggestions(draft?.voices));
 
   // Every keystroke asks the server for the draft again, so an answer is
   // only used while it is still the latest one asked for.
@@ -282,7 +284,7 @@
           idPrefix="add-model"
           onchange={edited}
         />
-      {:else if draft.from}
+      {:else if draft.from && takesProjector(draft.engine)}
         <ProjectorField bind:value={projector} base={suggestedProjector} choices={draft.projectors} idPrefix="add-model" onchange={edited} />
         {#if draft.projector_note && projector === suggestedProjector}
           <p class="text-xs text-amber-700 sm:col-span-2 dark:text-amber-400">{draft.projector_note}</p>
@@ -308,6 +310,7 @@
           bind:values={optionValues}
           base={baseOptions}
           features={shownFeatures}
+          {suggestions}
           idPrefix="add-model"
           onchange={edited}
         />

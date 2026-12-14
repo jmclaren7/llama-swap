@@ -222,7 +222,10 @@ func TestModelInfo_Options(t *testing.T) {
 		require.NotEmpty(t, o.Flags, o.Key)
 		// A spelling belongs to one option of an engine. Two engines may
 		// share one, such as --threads.
-		assert.Equal(t, o.EngineName() == modelinfo.EngineSD, strings.HasPrefix(o.Key, "sd-"), o.Key)
+		for engine, prefix := range map[string]string{modelinfo.EngineSD: "sd-", modelinfo.EngineAudio: "audio-"} {
+			assert.Equal(t, o.EngineName() == engine, strings.HasPrefix(o.Key, prefix), o.Key)
+		}
+		assert.Equal(t, o.Kind == modelinfo.KindText, o.Pattern != "", o.Key)
 		for _, f := range append(append([]string{}, o.Flags...), o.OffFlags...) {
 			assert.Regexp(t, `^--?[A-Za-z][a-z0-9-]*$`, f)
 			spelling := o.EngineName() + " " + f
@@ -422,5 +425,156 @@ func TestModelInfo_ImageModel(t *testing.T) {
 		assert.Error(t, err, bad)
 	}
 	assert.Len(t, modelinfo.OptionsFor(modelinfo.EngineSD), 20)
-	assert.Equal(t, len(modelinfo.Options()), len(modelinfo.OptionsFor(modelinfo.EngineLlama))+len(modelinfo.OptionsFor(modelinfo.EngineSD)))
+}
+
+func TestModelInfo_AudioModel(t *testing.T) {
+	dir := t.TempDir()
+	files := modelinfo.NewFiles()
+	kokoro := filepath.Join(dir, "kokoro-82m-q8_0.gguf")
+	gguftest.Write(t, kokoro,
+		pair{Key: "general.architecture", Value: "audiocpp"},
+		pair{Key: "general.name", Value: "2fcd71191ddf281"},
+		pair{Key: "audiocpp.model_spec.family", Value: "kokoro_tts"},
+	)
+
+	f, ok := files.Read(kokoro)
+	require.True(t, ok)
+	assert.Equal(t, modelinfo.KindAudio, f.Kind)
+	assert.Equal(t, "kokoro_tts", f.Family)
+	assert.Equal(t, "Q8_0", f.Quant)
+
+	server := "/opt/ai/bin/audiocpp_server-vulkan --host 127.0.0.1 --port 9100 --no-ui --backend vulkan\n"
+	speech := server + "--task tts --family kokoro_tts --model-id kokoro-82m\n--model " + kokoro + "\n--voice-id af_heart --threads 8"
+	m := modelinfo.Describe(speech, files)
+	require.NotNil(t, m)
+	assert.Equal(t, modelinfo.EngineAudio, m.Engine)
+	assert.Equal(t, kokoro, m.Path)
+	require.NotNil(t, m.File)
+	assert.Equal(t, modelinfo.KindAudio, m.File.Kind)
+	assert.Equal(t, []string{"audio_speech"}, m.Capabilities)
+	assert.Empty(t, m.Projector)
+	assert.Zero(t, m.Context)
+	assert.Equal(t, map[string]string{"audio-backend": "vulkan", "audio-voice-id": "af_heart", "audio-threads": "8"}, m.Options,
+		"only audiocpp_server's options are read, though --threads is llama-server's too")
+	keys := featureKeys(m.Features)
+	assert.Equal(t, "Vulkan", keys[modelinfo.FeatureBackend].Label)
+	assert.Contains(t, keys[modelinfo.FeatureBackend].Detail, "--backend")
+	assert.Equal(t, "kokoro_tts", keys[modelinfo.FeatureFamily].Label)
+	assert.Equal(t, "Voice af_heart", keys[modelinfo.FeatureVoice].Label)
+	assert.NotContains(t, keys, modelinfo.FeatureTask, "speech has a capability of its own")
+	assert.NotContains(t, keys, modelinfo.FeatureStreaming)
+	assert.NotContains(t, keys, modelinfo.FeatureResidency)
+
+	t.Run("other tasks and settings", func(t *testing.T) {
+		m := modelinfo.Describe(server+"--task asr --family parakeet_tdt --model /m/parakeet.gguf --mode streaming --idle-unload-ms 90000", files)
+		assert.Equal(t, []string{"audio_transcriptions"}, m.Capabilities)
+		assert.Nil(t, m.File)
+		keys := featureKeys(m.Features)
+		assert.Equal(t, "Streaming", keys[modelinfo.FeatureStreaming].Label)
+		assert.Equal(t, "Frees memory after 90 s", keys[modelinfo.FeatureResidency].Label)
+		assert.NotContains(t, keys, modelinfo.FeatureVoice)
+
+		m = modelinfo.Describe(server+"--task vad --family silero_vad --model /m/vad.gguf --backend rocm", files)
+		assert.Empty(t, m.Capabilities, "a task without an endpoint of its own claims no capability")
+		keys = featureKeys(m.Features)
+		assert.Equal(t, "Task vad", keys[modelinfo.FeatureTask].Label)
+		assert.Equal(t, "ROCm", keys[modelinfo.FeatureBackend].Label, "the last --backend decides")
+	})
+
+	t.Run("which server a cmd runs", func(t *testing.T) {
+		for cmd, engine := range map[string]string{
+			"/usr/local/bin/speech --task asr --family parakeet_tdt --model /m/p.gguf": modelinfo.EngineAudio,
+			"audiocpp_server --config /etc/audio.json":                                 modelinfo.EngineAudio,
+			"/bin/llama-server -m /m/chat.gguf":                                        modelinfo.EngineLlama,
+			"/bin/server --model /m/chat.gguf --task embed":                            modelinfo.EngineLlama,
+			"/bin/server --model org/name --task embed":                                "",
+		} {
+			assert.Equal(t, engine, modelinfo.ParseCmd(cmd).Engine(), cmd)
+		}
+		m := modelinfo.Describe("/bin/llama-server -m "+kokoro+" --threads 4 --backend vulkan --voice-id af_heart", files)
+		require.NotNil(t, m)
+		assert.Equal(t, map[string]string{"threads": "4"}, m.Options, "a llama-server model reads none of audiocpp_server's options")
+	})
+
+	for _, ok := range [][2]string{
+		{"audio-voice-id", "af_heart"}, {"audio-voice-id", "af_heart(1)+af_bella(0.5)"}, {"audio-language", "en-us"},
+		{"audio-output-gain-db", "-12"}, {"audio-peak-policy", "lookahead"}, {"audio-ceiling-dbfs", "-1.5"},
+		{"audio-backend", "vulkan"}, {"audio-mode", "streaming"}, {"audio-threads", "8"},
+		{"audio-idle-unload-ms", "60000"}, {"audio-min-free-memory-mb", "2048"},
+	} {
+		o, found := modelinfo.FindOption(ok[0])
+		require.True(t, found, ok[0])
+		assert.Equal(t, modelinfo.EngineAudio, o.EngineName())
+		v, err := o.Normalize(" " + ok[1] + " ")
+		assert.NoError(t, err, ok)
+		assert.Equal(t, ok[1], v)
+	}
+	for _, bad := range [][2]string{
+		{"audio-voice-id", "af heart"}, {"audio-voice-id", "af_heart --log-file /etc/passwd"}, {"audio-voice-id", "a;b"},
+		{"audio-voice-id", "${models}"}, {"audio-voice-id", "/etc/voice.wav"}, {"audio-voice-id", ""},
+		{"audio-language", "en us"}, {"audio-language", "en/us"}, {"audio-output-gain-db", "100"},
+		{"audio-ceiling-dbfs", "3"}, {"audio-peak-policy", "soft"}, {"audio-backend", "opengl"}, {"audio-threads", "0"},
+	} {
+		o, _ := modelinfo.FindOption(bad[0])
+		_, err := o.Normalize(bad[1])
+		assert.Error(t, err, bad)
+	}
+	for _, absent := range []string{"audio-speaking-rate", "audio-voice-ref", "audio-voice-dir", "audio-request-option", "audio-model-id"} {
+		_, found := modelinfo.FindOption(absent)
+		assert.False(t, found, absent)
+	}
+	assert.Len(t, modelinfo.OptionsFor(modelinfo.EngineAudio), 10)
+	total := 0
+	for _, engine := range []string{modelinfo.EngineLlama, modelinfo.EngineSD, modelinfo.EngineAudio} {
+		total += len(modelinfo.OptionsFor(engine))
+	}
+	assert.Len(t, modelinfo.Options(), total, "every option belongs to a server the catalog knows")
+}
+
+func TestModelInfo_AudioProjector(t *testing.T) {
+	dir := t.TempDir()
+	files := modelinfo.NewFiles()
+	write := func(name string, pairs ...pair) string {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		gguftest.Write(t, path, append([]pair{{Key: "general.architecture", Value: "clip"}, {Key: "general.type", Value: "mmproj"}}, pairs...)...)
+		return path
+	}
+	hears := write("mmproj-audio.gguf",
+		pair{Key: "clip.has_audio_encoder", Value: true},
+		pair{Key: "clip.audio.projector_type", Value: "lfm3a"},
+		pair{Key: "clip.audio.projection_dim", Value: uint32(2048)},
+	)
+	sees := write("mmproj-vision.gguf", pair{Key: "clip.has_vision_encoder", Value: true})
+	both := write("mmproj-both.gguf", pair{Key: "clip.has_vision_encoder", Value: true}, pair{Key: "clip.has_audio_encoder", Value: true})
+	silent := write("mmproj-old.gguf")
+
+	f, ok := files.Read(hears)
+	require.True(t, ok)
+	assert.Equal(t, modelinfo.KindProjector, f.Kind)
+	assert.True(t, f.Audio)
+	assert.False(t, f.Vision)
+	assert.Equal(t, "lfm3a", f.ProjectorType)
+	assert.Equal(t, 2048, f.ProjectionDim)
+
+	for name, tc := range map[string]struct {
+		projector string
+		vision    bool
+		audio     bool
+	}{
+		"an audio encoder alone does not see": {hears, false, true},
+		"a vision encoder":                    {sees, true, false},
+		"both":                                {both, true, true},
+		"a file that does not say is taken to see": {silent, true, false},
+		"a file that is missing is taken to see":   {"/nowhere/mmproj.gguf", true, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := modelinfo.Describe("/bin/llama-server-vulkan -m /m/chat.gguf --mmproj "+tc.projector, files)
+			require.NotNil(t, m)
+			assert.Equal(t, tc.projector, m.Projector)
+			assert.Equal(t, tc.vision, len(m.Capabilities) == 1 && m.Capabilities[0] == "vision", m.Capabilities)
+			_, heard := featureKeys(m.Features)[modelinfo.FeatureAudioIn]
+			assert.Equal(t, tc.audio, heard)
+		})
+	}
 }
