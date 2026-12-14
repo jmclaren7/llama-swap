@@ -36,7 +36,8 @@ export interface ModelFeature {
 // What a GGUF file says about itself.
 export interface ModelFileInfo {
   // diffusion: the core of an image model, run by stable-diffusion.cpp
-  kind: "model" | "projector" | "embedding" | "diffusion";
+  // audio: a model in audio.cpp's own layout, which llama-server cannot load
+  kind: "model" | "projector" | "embedding" | "diffusion" | "audio";
   architecture?: string;
   name?: string;
   size_label?: string;
@@ -51,12 +52,18 @@ export interface ModelFileInfo {
   // set for a projector
   projection_dim?: number;
   projector_type?: string;
+  // the encoders a projector declares: a model sees through one and hears through the other
+  vision?: boolean;
+  audio?: boolean;
+  // the audio.cpp model family of an audio model
+  family?: string;
   features?: ModelFeature[];
 }
 
 // What a model's file and cmd say about it, known without loading it.
 export interface ModelInfo {
-  // the server the cmd runs: llama-server, or sd-server for an image model
+  // the server the cmd runs: llama-server, sd-server for an image model, or
+  // audiocpp_server for an audio model
   engine?: string;
   // the files an image model loads beside its diffusion model
   components?: { role: string; label: string; path: string }[];
@@ -68,7 +75,7 @@ export interface ModelInfo {
   // capabilities the cmd turns on: expected, not confirmed by the server
   capabilities?: string[];
   features?: ModelFeature[];
-  // llama-server options the cmd sets, by option key
+  // options of the model's server that the cmd sets, by option key
   options?: Record<string, string>;
 }
 

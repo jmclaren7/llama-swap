@@ -227,6 +227,56 @@ Files: `internal/modelinfo/file.go`, `internal/modelinfo/model.go`,
 `docs/kb/guides/operations/model-badges.md`,
 `docs/kb/guides/operations/downloading-models.md`.
 
+### Audio models: badges and options for audiocpp_server
+
+llama-swap already proxies the speech endpoints, but the fork read every
+`cmd` with a `--model x.gguf` argument as llama-server's. A model served by
+audio.cpp's `audiocpp_server` was therefore offered llama-server's options
+and a projector, and saving one wrote an argument the server does not take.
+Now such a `cmd` is described as an audio model: `--task` gives it the Speech
+or Transcription capability, and its family, backend, default voice and
+session mode are badges. The options catalog has a third set for
+`audiocpp_server` (keys start with `audio-`), with a new option kind, text,
+for the default voice and language, whose pattern keeps a value from
+carrying another argument. A model takes only its own server's options, and
+an audio model takes no projector.
+
+`audiocpp_server` ignores arguments it does not know, so the catalog holds
+only the ten that were seen to change what version 0.9.8 does. A GGUF in
+audio.cpp's layout (`general.architecture` `audiocpp`) is a file kind of its
+own with its family. Adding one copies only a model of the same family, and
+the copy's `--model-id` becomes the new model's ID unless the copied model
+has `useModelName`, because the server answers to no other name.
+
+A projector that declares only an audio encoder no longer gives its model
+the Vision capability. The model shows an Audio input badge instead, and the
+field is named Projector. A transcription model on `audiocpp_server` is
+listed under Audio, not Chat.
+
+Rationale: run and tune speech models (Kokoro, Parakeet) from the same UI
+without the editor breaking them.
+
+Files: `internal/gguf/gguf.go`, `internal/modelinfo/file.go`,
+`internal/modelinfo/model.go`, `internal/modelinfo/options.go`,
+`internal/modelinfo/modelinfo_test.go`, `internal/configedit/cmdedit.go`,
+`internal/configedit/editmodel.go`, `internal/configedit/addmodel.go`,
+`internal/configedit/editmodel_test.go`, `internal/server/editmodel.go`,
+`internal/server/addmodel.go`, `internal/server/components.go`,
+`internal/server/audiomodel_test.go`, `ui/src/lib/configApi.ts`,
+`ui/src/lib/configApi.test.ts`, `ui/src/lib/downloadsApi.ts`,
+`ui/src/lib/types.ts`, `ui/src/lib/capabilities.ts`,
+`ui/src/lib/capabilities.test.ts`, `ui/src/lib/modelClasses.ts`,
+`ui/src/lib/modelClasses.test.ts`,
+`ui/src/components/model/ModelOptionsForm.svelte`,
+`ui/src/components/model/ModelSettingsTab.svelte`,
+`ui/src/components/model/ModelDetailsTab.svelte`,
+`ui/src/components/model/ProjectorField.svelte`,
+`ui/src/components/downloads/AddModelPanel.svelte`,
+`ui/src/routes/Downloads.svelte`,
+`docs/kb/guides/configuration/editing-models.md`,
+`docs/kb/guides/operations/model-badges.md`,
+`docs/kb/guides/operations/downloading-models.md`.
+
 ### Small UI changes
 
 - The Activity views' "Table" tab is named "Requests" and comes second,

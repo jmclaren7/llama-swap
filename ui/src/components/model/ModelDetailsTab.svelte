@@ -32,11 +32,16 @@
       if (value) rows.push([label, value]);
     };
     const isImage = info?.engine === "sd-server";
-    add("Runs on", isImage ? "sd-server (stable-diffusion.cpp)" : undefined);
+    const isAudio = info?.engine === "audiocpp_server";
+    add("Runs on", isImage ? "sd-server (stable-diffusion.cpp)" : isAudio ? "audiocpp_server (audio.cpp)" : undefined);
     add(isImage ? "Diffusion model" : "File", info?.path);
     for (const component of info?.components ?? []) add(component.label, component.path);
-    add("Vision projector", info?.projector);
-    add("Architecture", file?.architecture);
+    const hears = info?.features?.some((f) => f.key === "audio_in" && !f.off);
+    const sees = info?.capabilities?.includes("vision");
+    add(hears ? (sees ? "Vision and audio projector" : "Audio projector") : "Vision projector", info?.projector);
+    add("Family", file?.family);
+    add("Default voice", isAudio ? info?.options?.["audio-voice-id"] : undefined);
+    add("Architecture", isAudio ? undefined : file?.architecture);
     add("Parameters", file?.size_label);
     add("Quantization", file?.quant);
     if (file?.experts) {

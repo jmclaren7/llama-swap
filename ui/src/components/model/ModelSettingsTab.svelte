@@ -7,15 +7,20 @@
   import * as Card from "$lib/components/ui/card/index.js";
   import type { Model } from "../../lib/types";
   import {
+    audioEngine,
     componentBase,
     componentChanges,
+    engineFeatures,
+    engineName,
     fetchModelSettings,
     imageEngine,
     listModelOptions,
     optionChanges,
     optionProblem,
+    optionSuggestions,
     optionsForEngine,
     projectorBase,
+    takesProjector,
     removeModel,
     updateModel,
     type ModelChange,
@@ -71,10 +76,19 @@
   let sequence = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
-  // An image model runs another server, with its own options and files.
+  // An image model and an audio model each run another server, with its own
+  // options and files.
   let isImage = $derived(settings?.engine === imageEngine);
+  let isAudio = $derived(settings?.engine === audioEngine);
   let options = $derived(optionsForEngine(catalog, settings?.engine));
-  let features = $derived(isImage ? ["image"] : (model.info?.file?.features ?? []).map((f) => f.key));
+  let features = $derived(
+    engineFeatures(
+      settings?.engine,
+      model.info?.capabilities,
+      (model.info?.file?.features ?? []).map((f) => f.key),
+    ),
+  );
+  let suggestions = $derived(optionSuggestions(settings?.voices));
   let relativeFile = $derived.by(() => {
     const path = model.info?.path ?? "";
     if (modelsDir === "" || !path.startsWith(modelsDir + "/")) return "";
@@ -324,7 +338,7 @@
               idPrefix="model-settings"
               onchange={edited}
             />
-          {:else if model.info}
+          {:else if model.info && takesProjector(settings.engine)}
             <ProjectorField
               bind:value={projector}
               base={baseProjector}
@@ -337,10 +351,14 @@
         </form>
 
         {#if options.length > 0 && model.info}
-          <h4 class="mt-4 mb-2 text-sm font-semibold">{isImage ? "sd-server options" : "llama-server options"}</h4>
+          <h4 class="mt-4 mb-2 text-sm font-semibold">{engineName(settings.engine)} options</h4>
           {#if isImage}
             <p class="text-muted-foreground mb-2 text-xs">
               The image settings are defaults. A request that names its own size, steps or seed gets those.
+            </p>
+          {:else if isAudio}
+            <p class="text-muted-foreground mb-2 text-xs">
+              The voice and the language are defaults. A request that names its own gets those.
             </p>
           {/if}
           <ModelOptionsForm
@@ -348,6 +366,7 @@
             bind:values={optionValues}
             base={baseOptions}
             {features}
+            {suggestions}
             idPrefix="model-settings"
             onchange={edited}
           />
@@ -404,8 +423,13 @@
         />
       {:else}
         <p class="text-muted-foreground text-sm">
-          A second model for the same file can run it with other options, such as the n-gram table on disk instead of in
-          RAM, or a different context size. Each one is loaded on its own.
+          {#if isAudio}
+            A second model for the same file can run it with other options, such as another default voice. Each one is
+            loaded on its own.
+          {:else}
+            A second model for the same file can run it with other options, such as the n-gram table on disk instead of
+            in RAM, or a different context size. Each one is loaded on its own.
+          {/if}
         </p>
         {#if canAdd && relativeFile}
           <Button class="mt-2" variant="secondary" size="sm" onclick={() => (adding = true)}>Add a variant</Button>

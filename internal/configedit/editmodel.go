@@ -26,7 +26,8 @@ type Settings struct {
 	Description string     `json:"description"`
 	TTL         int        `json:"ttl"`
 	Capacities  []Capacity `json:"capacities"`
-	// Options are the llama-server options the cmd sets, by catalog key.
+	// Options are the options of the model's server that the cmd sets, by
+	// catalog key.
 	Options map[string]string `json:"options"`
 	// Projector is the vision projector the cmd loads, macros expanded, or
 	// "" when it loads none.
@@ -48,8 +49,8 @@ type Update struct {
 	// on each line whose value changes.
 	Capacities   map[string]int
 	CapacityNote string
-	// Options sets llama-server options from the modelinfo catalog in the
-	// cmd. An empty value takes the argument out.
+	// Options sets options from the modelinfo catalog of the model's server
+	// in the cmd. An empty value takes the argument out.
 	Options map[string]string
 	// Projector is the vision projector's path as it goes into the cmd. Nil
 	// leaves the cmd's projector, "" takes it out.

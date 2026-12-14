@@ -1,7 +1,7 @@
 // Package modelinfo works out what a model is and how it is run without
 // starting it: from the metadata of its GGUF file and from the arguments in
-// its cmd. It also holds the catalog of llama-server options the config
-// editor may set.
+// its cmd. It also holds the catalog of server options the config editor may
+// set.
 package modelinfo
 
 import (
@@ -33,6 +33,13 @@ const (
 	FeatureSteps     = "steps"
 	FeatureResidency = "residency"
 	FeatureOffload   = "offload"
+	// Features of an audio.cpp model.
+	FeatureFamily    = "family"
+	FeatureTask      = "task"
+	FeatureVoice     = "voice"
+	FeatureStreaming = "streaming"
+	// FeatureAudioIn is a llama-server model whose projector hears.
+	FeatureAudioIn = "audio_in"
 )
 
 // File kinds.
@@ -43,6 +50,16 @@ const (
 	// KindDiffusion is the diffusion model of an image or video model, which
 	// stable-diffusion.cpp loads with a VAE and a text encoder beside it.
 	KindDiffusion = "diffusion"
+	// KindAudio is a model in audio.cpp's own GGUF layout: speech,
+	// transcription and other audio tasks. llama-server cannot load it.
+	KindAudio = "audio"
+)
+
+// audioArchitecture is what audio.cpp writes as the architecture of every
+// model it converts. The model's family is a key of its own.
+const (
+	audioArchitecture = "audiocpp"
+	audioFamilyKey    = "audiocpp.model_spec.family"
 )
 
 // diffusionArchitectures are the names converters write into the GGUF of a
@@ -83,9 +100,16 @@ type File struct {
 	// projector fits a model when it projects to this width.
 	EmbeddingLength int `json:"embedding_length,omitempty"`
 	// ProjectionDim and ProjectorType are set for a projector.
-	ProjectionDim int       `json:"projection_dim,omitempty"`
-	ProjectorType string    `json:"projector_type,omitempty"`
-	Features      []Feature `json:"features,omitempty"`
+	ProjectionDim int    `json:"projection_dim,omitempty"`
+	ProjectorType string `json:"projector_type,omitempty"`
+	// Vision and Audio say which encoders a projector declares. A model sees
+	// through one and hears through the other.
+	Vision bool `json:"vision,omitempty"`
+	Audio  bool `json:"audio,omitempty"`
+	// Family is the audio.cpp model family of an audio model, which its cmd
+	// has to name with --family.
+	Family   string    `json:"family,omitempty"`
+	Features []Feature `json:"features,omitempty"`
 
 	// names are the model names in the metadata, reduced to letters and
 	// digits, which is what a projector and its model have in common.
@@ -183,17 +207,25 @@ func FromMetadata(md gguf.Metadata, names ...string) File {
 	}
 
 	switch {
+	case arch == audioArchitecture:
+		f.Kind = KindAudio
+		f.Family = md.String(audioFamilyKey)
+		f.EmbeddingLength = 0
+		return f
 	case md.String("general.type") == "mmproj" || md.String("general.type") == "projector" || arch == "clip":
 		f.Kind = KindProjector
 		f.EmbeddingLength = 0
+		f.Vision, f.Audio = md.Bool("clip.has_vision_encoder"), md.Bool("clip.has_audio_encoder")
 		for _, key := range []string{"clip.vision.projection_dim", "clip.audio.projection_dim", "clip.projection_dim"} {
 			if n, ok := md.Uint(key); ok && n > 0 && n < 1<<30 {
 				f.ProjectionDim = int(n)
 				break
 			}
 		}
-		if f.ProjectorType = md.String("clip.projector_type"); f.ProjectorType == "" {
-			f.ProjectorType = md.String("clip.vision.projector_type")
+		for _, key := range []string{"clip.projector_type", "clip.vision.projector_type", "clip.audio.projector_type"} {
+			if f.ProjectorType = md.String(key); f.ProjectorType != "" {
+				break
+			}
 		}
 		return f
 	case md.Has(arch + ".pooling_type"):
