@@ -34,8 +34,14 @@ jobs:
           NOTES: ${{ runner.temp }}/release-notes.md
         run: |
           # each release is one file; drop the leading "## <tag>" heading
-          if [ -f "changelog/${TAG}.md" ]; then
-            tail -n +2 "changelog/${TAG}.md" > "${NOTES}"
+          # the fork's are apart, because changelog/ is a Go package that
+          # only takes upstream's version numbers
+          FILE="changelog/${TAG}.md"
+          if [ -f "changelog/fork/${TAG}.md" ]; then
+            FILE="changelog/fork/${TAG}.md"
+          fi
+          if [ -f "${FILE}" ]; then
+            tail -n +2 "${FILE}" > "${NOTES}"
           else
             : > "${NOTES}"
           fi
