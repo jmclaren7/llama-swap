@@ -25,7 +25,7 @@ On Linux with systemd:
 curl -fsSL https://raw.githubusercontent.com/jmclaren7/llama-swap/main/scripts/install.sh | sh
 ```
 
-This installs the latest release, checks its checksum, and starts a service at <http://127.0.0.1:8080>. The web UI may edit the config and download models. Run it again to update. The config is `/usr/share/llama-swap/config.yaml`.
+This installs the latest release, checks its checksum, and starts a service at <http://127.0.0.1:8080>. The web UI may edit the config and download models. To run models it needs an inference server, such as `llama-server` from [llama.cpp](https://github.com/ggml-org/llama.cpp/releases), on the `PATH`. Run it again to update. The config is `/usr/share/llama-swap/config.yaml`.
 
 To use it from other machines, choose the address. Anyone who can reach it can then change the configuration, so set `apiKeys` in the config or limit access with a firewall:
 
