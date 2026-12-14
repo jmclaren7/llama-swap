@@ -3,6 +3,7 @@ package modelinfo_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -219,10 +220,14 @@ func TestModelInfo_Options(t *testing.T) {
 		assert.NotEmpty(t, o.Label, o.Key)
 		assert.NotEmpty(t, o.Group, o.Key)
 		require.NotEmpty(t, o.Flags, o.Key)
+		// A spelling belongs to one option of an engine. Two engines may
+		// share one, such as --threads.
+		assert.Equal(t, o.EngineName() == modelinfo.EngineSD, strings.HasPrefix(o.Key, "sd-"), o.Key)
 		for _, f := range append(append([]string{}, o.Flags...), o.OffFlags...) {
-			assert.Regexp(t, `^--?[a-z][a-z0-9-]*$`, f)
-			assert.Empty(t, flags[f], "%s is used by %s and %s", f, flags[f], o.Key)
-			flags[f] = o.Key
+			assert.Regexp(t, `^--?[A-Za-z][a-z0-9-]*$`, f)
+			spelling := o.EngineName() + " " + f
+			assert.Empty(t, flags[spelling], "%s is used by %s and %s", f, flags[spelling], o.Key)
+			flags[spelling] = o.Key
 		}
 	}
 
@@ -337,4 +342,85 @@ func TestModelInfo_Projector(t *testing.T) {
 		_, err := o.Normalize(ok[1])
 		assert.NoError(t, err, ok)
 	}
+}
+
+func TestModelInfo_ImageModel(t *testing.T) {
+	dir := t.TempDir()
+	files := modelinfo.NewFiles()
+	dit := filepath.Join(dir, "minimax_h3_image_pruned-UD-Q4_K_XL.gguf")
+	gguftest.Write(t, dit, pair{Key: "general.architecture", Value: "hyvid"}, pair{Key: "general.file_type", Value: uint32(15)})
+	encoder := filepath.Join(dir, "qwen3vl_32b-Q4_K_M.gguf")
+	gguftest.Write(t, encoder)
+
+	f, ok := files.Read(dit)
+	require.True(t, ok)
+	assert.Equal(t, modelinfo.KindDiffusion, f.Kind)
+	assert.Equal(t, "UD-Q4_K_XL", f.Quant)
+	f, ok = files.Read(encoder)
+	require.True(t, ok)
+	assert.Equal(t, modelinfo.KindModel, f.Kind, "a file that says nothing about itself is not called a diffusion model")
+
+	cmd := "/opt/ai/bin/sd-server-vulkan --listen-ip 127.0.0.1 --listen-port 9100\n" +
+		"--diffusion-model " + dit + "\n--vae /m/vae.safetensors\n--llm " + encoder + "\n" +
+		"--cfg-scale 1.0 --steps 6 --sampling-method euler --sigmas minimax-h3-image --rng cpu -t 8"
+	m := modelinfo.Describe(cmd, files)
+	require.NotNil(t, m)
+	assert.Equal(t, modelinfo.EngineSD, m.Engine)
+	assert.Equal(t, dit, m.Path)
+	require.NotNil(t, m.File)
+	assert.Equal(t, modelinfo.KindDiffusion, m.File.Kind)
+	assert.Equal(t, []modelinfo.Component{
+		{Role: "vae", Label: "VAE", Path: "/m/vae.safetensors"},
+		{Role: "llm", Label: "Text encoder", Path: encoder},
+	}, m.Components)
+	assert.Equal(t, []string{"image_generation"}, m.Capabilities)
+	assert.Equal(t, map[string]string{
+		"sd-cfg-scale": "1.0", "sd-steps": "6", "sd-sampling-method": "euler", "sd-sigmas": "minimax-h3-image",
+		"sd-rng": "cpu", "sd-threads": "8",
+	}, m.Options, "only sd-server's options are read, though -t is llama-server's too")
+	keys := featureKeys(m.Features)
+	assert.Equal(t, "Vulkan", keys[modelinfo.FeatureBackend].Label)
+	assert.Contains(t, keys[modelinfo.FeatureBackend].Detail, "sd-server")
+	assert.Equal(t, "6 steps", keys[modelinfo.FeatureSteps].Label)
+	assert.NotContains(t, keys, modelinfo.FeatureResidency)
+
+	m = modelinfo.Describe(cmd+" --weight-residency-ttl 0 --offload-to-cpu", files)
+	keys = featureKeys(m.Features)
+	assert.Equal(t, "Frees memory when idle", keys[modelinfo.FeatureResidency].Label)
+	assert.Equal(t, "Weights in RAM", keys[modelinfo.FeatureOffload].Label)
+	assert.Equal(t, "Frees memory after 300 s", featureKeys(modelinfo.Describe(cmd+" --weight-residency-ttl 300", files).Features)[modelinfo.FeatureResidency].Label)
+
+	t.Run("a diffusion model given with -m, and a file that is missing", func(t *testing.T) {
+		m := modelinfo.Describe("sd-server -m /m/sd15.safetensors --steps 20", files)
+		require.NotNil(t, m)
+		assert.Equal(t, modelinfo.EngineSD, m.Engine)
+		assert.Equal(t, "/m/sd15.safetensors", m.Path)
+		assert.Nil(t, m.File)
+	})
+
+	t.Run("a llama-server model reads none of sd-server's options", func(t *testing.T) {
+		m := modelinfo.Describe("/bin/llama-server -m "+encoder+" --threads 4 --flash-attn on", files)
+		require.NotNil(t, m)
+		assert.Equal(t, modelinfo.EngineLlama, m.Engine)
+		assert.Equal(t, map[string]string{"threads": "4", "flash-attn": "on"}, m.Options)
+		assert.Empty(t, m.Components)
+	})
+
+	for _, ok := range [][2]string{
+		{"sd-steps", "6"}, {"sd-cfg-scale", "1.0"}, {"sd-width", "1024"}, {"sd-sampling-method", "dpm++2m"},
+		{"sd-sigmas", "minimax-h3-image"}, {"sd-weight-residency-ttl", "-1"}, {"sd-offload-to-cpu", "on"}, {"sd-max-vram", "24.5"},
+	} {
+		o, found := modelinfo.FindOption(ok[0])
+		require.True(t, found, ok[0])
+		assert.Equal(t, modelinfo.EngineSD, o.EngineName())
+		_, err := o.Normalize(ok[1])
+		assert.NoError(t, err, ok)
+	}
+	for _, bad := range [][2]string{{"sd-steps", "0"}, {"sd-sampling-method", "fast"}, {"sd-sigmas", "1.0,0.5 --rpc x"}, {"sd-width", "1024x1024"}} {
+		o, _ := modelinfo.FindOption(bad[0])
+		_, err := o.Normalize(bad[1])
+		assert.Error(t, err, bad)
+	}
+	assert.Len(t, modelinfo.OptionsFor(modelinfo.EngineSD), 20)
+	assert.Equal(t, len(modelinfo.Options()), len(modelinfo.OptionsFor(modelinfo.EngineLlama))+len(modelinfo.OptionsFor(modelinfo.EngineSD)))
 }

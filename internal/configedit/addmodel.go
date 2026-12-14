@@ -23,7 +23,7 @@ var (
 	// modelArgPattern finds the model file in a cmd. It is used on the text
 	// as written and on the cmd the loader produced, so both name the same
 	// argument.
-	modelArgPattern = regexp.MustCompile(`(?:^|\s)(?:-m|--model)(?:\s+|=)(\S+)`)
+	modelArgPattern = regexp.MustCompile(`(?:^|\s)(?:-m|--model|--diffusion-model)(?:\s+|=)(\S+)`)
 	// A value outside this set could end the argument early or start a
 	// comment once it is part of a cmd.
 	modelArgValue = regexp.MustCompile(`^[A-Za-z0-9._/+@=:\\${}-]+$`)
@@ -31,7 +31,8 @@ var (
 	plainKey      = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9._/@+-]*$`)
 )
 
-// ModelArg returns the value of a cmd's -m or --model argument.
+// ModelArg returns the model file a cmd names: the value of -m or --model,
+// or of --diffusion-model for an image model.
 func ModelArg(cmd string) (string, bool) {
 	m := modelArgPattern.FindStringSubmatch(cmd)
 	if m == nil || strings.ContainsAny(m[1], `"'`) {
@@ -78,6 +79,10 @@ type Addition struct {
 	// Projector is the vision projector's path as it goes into the cmd. Nil
 	// leaves the copied cmd's projector, "" takes it out.
 	Projector *string
+	// Components sets the files an image model loads beside its diffusion
+	// model, by modelinfo component role, to a path as it goes into the cmd.
+	// "" takes one out.
+	Components map[string]string
 	// Check sees the new model as the loader produced it, before anything
 	// is written.
 	Check func(config.ModelConfig) error
@@ -280,6 +285,8 @@ type rewrite struct {
 	// projector sets the cmd's vision projector when not nil; "" takes it
 	// out.
 	projector *string
+	// components sets an image model's component files, by role.
+	components map[string]string
 	// id names the model in error messages.
 	id string
 }
@@ -340,8 +347,15 @@ func (b *block) apply(r rewrite) ([]string, error) {
 				text = text[:loc[2]] + r.modelArg + text[loc[3]:]
 				lines = append(lines[:own:own], strings.Split(text, "\n")...)
 			}
-			if (len(r.options) > 0 || r.projector != nil) && s.value.Kind != yaml.ScalarNode {
+			if (len(r.options) > 0 || r.projector != nil || len(r.components) > 0) && s.value.Kind != yaml.ScalarNode {
 				return nil, fmt.Errorf("%w: cmd is not text", ErrUnsupported)
+			}
+			if len(r.components) > 0 {
+				tail, err := setCmdComponents(lines[own:], s.value.Style, r.components)
+				if err != nil {
+					return nil, err
+				}
+				lines = append(lines[:own:own], tail...)
 			}
 			if r.projector != nil {
 				tail, err := setCmdArgument(lines[own:], s.value.Style, modelinfo.ProjectorFlags, *r.projector)
@@ -470,9 +484,6 @@ func (a Addition) validate() error {
 	if err := checkLabel("capacity note", a.CapacityNote, 200); err != nil {
 		return err
 	}
-	if err := checkProjectorArg(a.Projector); err != nil {
-		return err
-	}
 	return checkSettings(a.Capacities, a.TTL)
 }
 
@@ -534,12 +545,19 @@ func (e *Editor) AddModel(a Addition, write bool) (Added, error) {
 	if err := a.validate(); err != nil {
 		return Added{}, err
 	}
-	options, err := normalizeOptions(a.Options)
+	current, err := config.LoadConfigSources(e.ConfigPath, e.ConfigDir)
+	if err != nil {
+		return Added{}, fmt.Errorf("%w: the config on disk does not load, fix it first: %v", ErrUnsupported, err)
+	}
+	// The new model runs the copied model's server, so that is whose options
+	// and file arguments it takes.
+	engine := engineOf(current.Models[a.From].Cmd)
+	options, err := normalizeOptions(a.Options, engine)
 	if err != nil {
 		return Added{}, err
 	}
-	if _, err := config.LoadConfigSources(e.ConfigPath, e.ConfigDir); err != nil {
-		return Added{}, fmt.Errorf("%w: the config on disk does not load, fix it first: %v", ErrUnsupported, err)
+	if err := checkFileArguments(engine, a.Projector, a.Components); err != nil {
+		return Added{}, err
 	}
 	files, err := e.load()
 	if err != nil {
@@ -566,7 +584,7 @@ func (e *Editor) AddModel(a Addition, write bool) (Added, error) {
 	body, err := tpl.apply(rewrite{
 		fresh: true, id: a.From, name: &a.Name, description: &a.Description, modelArg: a.ModelArg,
 		capacities: a.Capacities, capacityNote: a.CapacityNote, scalars: ttlScalar(a.TTL), options: options,
-		projector: a.Projector,
+		projector: a.Projector, components: a.Components,
 	})
 	if err != nil {
 		return Added{}, err
@@ -613,6 +631,9 @@ func (e *Editor) AddModel(a Addition, write bool) (Added, error) {
 		return Added{}, fmt.Errorf("%w: %v", ErrUnsupported, err)
 	}
 	if err := checkProjector(model.Cmd, a.Projector); err != nil {
+		return Added{}, fmt.Errorf("%w: %v", ErrUnsupported, err)
+	}
+	if err := checkComponents(model.Cmd, a.Components); err != nil {
 		return Added{}, fmt.Errorf("%w: %v", ErrUnsupported, err)
 	}
 	if a.Check != nil {

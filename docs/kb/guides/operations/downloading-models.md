@@ -93,6 +93,9 @@ adding `Qwen3-0.6B-Q8_0.gguf` writes this directly below it, in the same file:
   is set in the copied `cmd`. Adding the same file twice with different
   options gives it two configurations, for example an n-gram table on disk
   and in RAM. See `guides/configuration/editing-models`.
+- **Image models:** a diffusion model file is added the same way, as a copy
+  of an image model's block with its `--diffusion-model` swapped. The panel
+  then shows that model's VAE and text encoder in place of a projector.
 - **Vision projector:** the copied model's projector comes along, unless it
   cannot fit the new file. The panel lists the projector files in the models
   directory, so another one, or none, can be chosen.

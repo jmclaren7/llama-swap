@@ -29,6 +29,10 @@ const (
 	FeatureKV      = "kv"
 	FeatureLoRA    = "lora"
 	FeatureCPUMoE  = "cpu_moe"
+	// Features of an image model.
+	FeatureSteps     = "steps"
+	FeatureResidency = "residency"
+	FeatureOffload   = "offload"
 )
 
 // File kinds.
@@ -36,7 +40,16 @@ const (
 	KindModel     = "model"
 	KindProjector = "projector"
 	KindEmbedding = "embedding"
+	// KindDiffusion is the diffusion model of an image or video model, which
+	// stable-diffusion.cpp loads with a VAE and a text encoder beside it.
+	KindDiffusion = "diffusion"
 )
+
+// diffusionArchitectures are the names converters write into the GGUF of a
+// diffusion model. Such a file has no context length and no tokenizer.
+var diffusionArchitectures = []string{
+	"flux", "sd1", "sdxl", "sd3", "aura", "hidream", "cosmos", "ltxv", "hyvid", "wan", "lumina2", "qwen_image",
+}
 
 // Feature is one thing about a model that changes how it works.
 type Feature struct {
@@ -185,6 +198,9 @@ func FromMetadata(md gguf.Metadata, names ...string) File {
 		return f
 	case md.Has(arch + ".pooling_type"):
 		f.Kind = KindEmbedding
+	case f.TrainContext == 0 && slices.Contains(diffusionArchitectures, arch):
+		f.Kind = KindDiffusion
+		return f
 	}
 
 	if n := uintOf("expert_count"); n > 1 {

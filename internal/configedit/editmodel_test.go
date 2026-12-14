@@ -445,3 +445,122 @@ func TestConfigEdit_Projector(t *testing.T) {
 		assert.Equal(t, "/q.gguf", got, "the model's own line comes after the macro's")
 	})
 }
+
+const imageConfig = `macros:
+  models: /srv/models
+  sd: /bin/sd-server-vulkan --listen-port ${PORT}
+
+models:
+  "image-q4":
+    cmd: |
+      ${sd}
+      --diffusion-model ${models}/image-Q4.gguf
+      --vae ${models}/img/vae.safetensors
+      --llm ${models}/encoder.gguf
+      --cfg-scale 1.0 --steps 6
+    checkEndpoint: /v1/models
+    capacities:
+      a: 36000   # measured
+
+  "chat":
+    cmd: |
+      /bin/llama-server --port ${PORT}
+      -m ${models}/chat.gguf
+
+routing:
+  router:
+    use: capacity
+    settings:
+      capacity:
+        pools:
+          a: 90000
+`
+
+func TestConfigEdit_ImageModel(t *testing.T) {
+	e, path := writeConfig(t, imageConfig)
+
+	settings, err := e.ModelSettings("image-q4")
+	require.NoError(t, err)
+	assert.Equal(t, "sd-server", settings.Engine)
+	assert.Equal(t, map[string]string{"sd-cfg-scale": "1.0", "sd-steps": "6"}, settings.Options)
+	require.Len(t, settings.Components, 2)
+	assert.Equal(t, "vae", settings.Components[0].Role)
+	assert.Equal(t, "/srv/models/img/vae.safetensors", settings.Components[0].Path)
+	assert.Equal(t, "/srv/models/encoder.gguf", settings.Components[1].Path)
+	chat, err := e.ModelSettings("chat")
+	require.NoError(t, err)
+	assert.Equal(t, "llama-server", chat.Engine)
+	assert.Empty(t, chat.Components)
+
+	templates, err := e.Templates()
+	require.NoError(t, err)
+	require.Len(t, templates, 2)
+	assert.Equal(t, "${models}/image-Q4.gguf", templates[0].ModelArg, "the diffusion model is the file a copy swaps")
+
+	t.Run("its own options are set, the other server's are refused", func(t *testing.T) {
+		changed, err := e.UpdateModel(Update{ID: "image-q4", Options: map[string]string{"sd-steps": "8", "sd-weight-residency-ttl": "0"}}, false)
+		require.NoError(t, err)
+		assert.Contains(t, changed.After, "      --cfg-scale 1.0 --steps 8\n      --weight-residency-ttl 0\n    checkEndpoint: /v1/models")
+
+		_, err = e.UpdateModel(Update{ID: "image-q4", Options: map[string]string{"ctx-size": "4096"}}, false)
+		assert.ErrorIs(t, err, ErrInvalidModel)
+		assert.ErrorContains(t, err, "is an option of llama-server, and this model runs sd-server")
+		_, err = e.UpdateModel(Update{ID: "chat", Options: map[string]string{"sd-steps": "8"}}, false)
+		assert.ErrorIs(t, err, ErrInvalidModel)
+		assert.ErrorContains(t, err, "is an option of sd-server, and this model runs llama-server")
+	})
+
+	t.Run("component files", func(t *testing.T) {
+		changed, err := e.UpdateModel(Update{ID: "image-q4", Components: map[string]string{
+			"llm": "${models}/small.gguf", "connectors": "${models}/connector.safetensors", "vae": "",
+		}}, false)
+		require.NoError(t, err)
+		assert.Equal(t, `  "image-q4":
+    cmd: |
+      ${sd}
+      --diffusion-model ${models}/image-Q4.gguf
+      --llm ${models}/small.gguf
+      --cfg-scale 1.0 --steps 6
+      --embeddings-connectors ${models}/connector.safetensors
+    checkEndpoint: /v1/models
+    capacities:
+      a: 36000   # measured`, changed.After)
+
+		for name, u := range map[string]Update{
+			"a role that does not exist":        {ID: "image-q4", Components: map[string]string{"lora": "/x.gguf"}},
+			"a path that carries an argument":   {ID: "image-q4", Components: map[string]string{"vae": "/x.gguf --rpc h:1"}},
+			"a projector on an image model":     {ID: "image-q4", Projector: strp("/srv/models/mmproj.gguf")},
+			"a component on a llama-server one": {ID: "chat", Components: map[string]string{"vae": "/srv/models/vae.safetensors"}},
+		} {
+			_, err := e.UpdateModel(u, true)
+			assert.ErrorIs(t, err, ErrInvalidModel, name)
+		}
+		assert.Equal(t, imageConfig, readFile(t, path))
+	})
+
+	t.Run("another quant is added as a copy", func(t *testing.T) {
+		added, err := e.AddModel(Addition{
+			ID: "image-q8", From: "image-q4", Name: "Image (Q8)", ModelArg: "${models}/image-Q8.gguf",
+			Capacities: map[string]int{"a": 44000}, CapacityNote: "estimated",
+			Options: map[string]string{"sd-steps": "8"}, Components: map[string]string{"llm": "${models}/other.gguf"},
+		}, true)
+		require.NoError(t, err)
+		assert.Equal(t, `  "image-q8":
+    name: "Image (Q8)"
+    cmd: |
+      ${sd}
+      --diffusion-model ${models}/image-Q8.gguf
+      --vae ${models}/img/vae.safetensors
+      --llm ${models}/other.gguf
+      --cfg-scale 1.0 --steps 8
+    checkEndpoint: /v1/models
+    capacities:
+      a: 44000   # estimated`, added.Block)
+		models := loadModels(t, path)
+		assert.Contains(t, models["image-q8"].Cmd, "--diffusion-model /srv/models/image-Q8.gguf")
+		assert.Contains(t, models["image-q4"].Cmd, "--llm /srv/models/encoder.gguf", "the copied model keeps its own")
+
+		_, err = e.AddModel(Addition{ID: "image-x", From: "image-q4", ModelArg: "/x.gguf", Options: map[string]string{"ctx-size": "1"}}, false)
+		assert.ErrorIs(t, err, ErrInvalidModel)
+	})
+}
