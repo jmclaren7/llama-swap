@@ -138,6 +138,14 @@ configure_systemd() {
     fi
     # The web UI downloads model files here.
     $SUDO install -d -o llama-swap -g llama-swap -m 775 "$DATA_DIR/models"
+
+    # It installs llama.cpp here. Releases up to v282-fork.7 cannot, and would
+    # not start with a flag they do not know.
+    ENGINES_FLAG=
+    if /usr/local/bin/llama-swap --help 2>&1 | grep -q -e '-engines-dir'; then
+        $SUDO install -d -o llama-swap -g llama-swap -m 775 "$DATA_DIR/engines"
+        ENGINES_FLAG=" --engines-dir $DATA_DIR/engines"
+    fi
     if getent group render >/dev/null 2>&1; then
         status "Adding llama-swap user to render group..."
         $SUDO usermod -a -G render llama-swap
@@ -183,7 +191,8 @@ Group=llama-swap
 # set this to match your environment
 #   --edit-config  lets the web UI change the config file
 #   --models-dir   lets the web UI download model files there, and delete them
-ExecStart=/usr/local/bin/llama-swap --config $DATA_DIR/config.yaml --watch-config --edit-config --models-dir $DATA_DIR/models --listen ${LLAMA_SWAP_DEFAULT_ADDRESS}
+#   --engines-dir  lets the web UI install llama.cpp there (newer releases)
+ExecStart=/usr/local/bin/llama-swap --config $DATA_DIR/config.yaml --watch-config --edit-config --models-dir $DATA_DIR/models$ENGINES_FLAG --listen ${LLAMA_SWAP_DEFAULT_ADDRESS}
 
 Restart=on-failure
 RestartSec=3
@@ -222,8 +231,15 @@ install_success() {
         127.*|localhost:*) ;;
         *) warning "Anyone who can reach ${LLAMA_SWAP_DEFAULT_ADDRESS} can change the configuration. Set apiKeys in the config file, or limit access with a firewall." ;;
     esac
-    status "Get a first model on the Downloads page. The config file is $DATA_DIR/config.yaml."
-    available llama-server || warning "llama-server was not found. Install llama.cpp to run models: https://github.com/ggml-org/llama.cpp/releases"
+    if available llama-server; then
+        status "Get a first model on the Downloads page."
+    elif [ -n "${ENGINES_FLAG:-}" ]; then
+        status "Install llama.cpp on the Engines page, then get a first model on the Downloads page."
+    else
+        warning "llama-server was not found. Install llama.cpp to run models: https://github.com/ggml-org/llama.cpp/releases"
+        status "Get a first model on the Downloads page."
+    fi
+    status "The config file is $DATA_DIR/config.yaml."
     status 'Install complete.'
 }
 

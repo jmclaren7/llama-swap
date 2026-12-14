@@ -19,6 +19,7 @@ import (
 	"github.com/mostlygeek/llama-swap/internal/config"
 	"github.com/mostlygeek/llama-swap/internal/configedit"
 	"github.com/mostlygeek/llama-swap/internal/docagent"
+	"github.com/mostlygeek/llama-swap/internal/engines"
 	"github.com/mostlygeek/llama-swap/internal/event"
 	"github.com/mostlygeek/llama-swap/internal/hint"
 	"github.com/mostlygeek/llama-swap/internal/hw"
@@ -103,6 +104,7 @@ type Server struct {
 	configEditor   atomic.Pointer[configedit.Editor]
 	netInfo        atomic.Pointer[netinfo.Reporter]
 	downloads      atomic.Pointer[modeldl.Manager]
+	engines        atomic.Pointer[engines.Manager]
 	// modelFiles remembers what model files say about themselves.
 	modelFiles *modelinfo.Files
 }
@@ -575,6 +577,12 @@ func (s *Server) routes() {
 	rt.handleFunc("GET /api/downloads/repo", grant.Operator, s.handleAPIDownloadsRepo)
 	rt.handleFunc("DELETE /api/downloads/jobs/{id}", grant.Operator, s.handleAPIRemoveDownload)
 	rt.handleFunc("DELETE /api/downloads/files/{path...}", grant.Operator, s.handleAPIDeleteModelFile)
+	rt.handleFunc("GET /api/engines", grant.Operator, s.handleAPIEngines)
+	rt.handleFunc("GET /api/engines/releases", grant.Operator, s.handleAPIEngineReleases)
+	rt.handleFunc("POST /api/engines", grant.Operator, s.handleAPIInstallEngine)
+	rt.handleFunc("DELETE /api/engines/job", grant.Operator, s.handleAPICancelEngine)
+	rt.handleFunc("POST /api/engines/{variant}/{build}/use", grant.Operator, s.handleAPIUseEngine)
+	rt.handleFunc("DELETE /api/engines/{variant}/{build}", grant.Operator, s.handleAPIRemoveEngine)
 	rt.handleFunc("POST /api/config/models", grant.Operator, s.handleAPIAddModel)
 	rt.handleFunc("POST /api/config/models/draft", grant.Operator, s.handleAPIDraftModel)
 	rt.handleFunc("GET /api/config/options", grant.Operator, s.handleAPIModelOptions)

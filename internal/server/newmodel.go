@@ -18,9 +18,15 @@ import (
 // findLlamaServers is a variable so that tests do not depend on the machine.
 var findLlamaServers = engines.LlamaServers
 
-// noLlamaServer is what to do when there is neither a model to copy nor a
+// noLlamaServer says what to do when there is neither a model to copy nor a
 // server to start a new one with.
-const noLlamaServer = "there is no model to copy yet, and llama-server was not found on this machine. Install llama.cpp (https://github.com/ggml-org/llama.cpp/releases) so that llama-server is on the PATH of the account llama-swap runs as, or write the first model by hand"
+func (s *Server) noLlamaServer() string {
+	const missing = "there is no model to copy yet, and llama-server was not found on this machine. "
+	if m := s.engines.Load(); m != nil && m.Supported() == "" {
+		return missing + "Install llama.cpp on the Engines page, or write the first model by hand"
+	}
+	return missing + "Install llama.cpp (https://github.com/ggml-org/llama.cpp/releases) so that llama-server is on the PATH of the account llama-swap runs as, or write the first model by hand"
+}
 
 // runsOnLlamaServer reports whether a file can be a new model's without
 // another model saying how to run it. The other kinds need more than a file.
