@@ -313,7 +313,29 @@ diff from the merge-base `866f043`.
 
 ## GitHub workflows
 
-The fork adds no workflows and changes none. Upstream's workflows (releases,
-container publishing, chart publishing) target upstream's registries and
-secrets and are expected to fail or no-op on this fork; they are left
-unchanged to keep the rebase clean.
+The Go tests (Linux and Windows), the UI tests, the config schema check and the
+release build run here. These are upstream's and are switched off in this
+repository's Actions settings, so their files stay unchanged:
+
+| Workflow | Why it is off |
+| --- | --- |
+| `containers.yml`, `unified-docker*.yml` | build and publish upstream's images, daily |
+| `publish-chart.yml` | publishes upstream's Helm chart on every tag |
+| `closeinactive.yml` | closes quiet issues; here issues are the record of what is left to do |
+
+After a rebase, look for new workflows and switch off the ones that do not
+belong: `gh workflow list --all`, `gh workflow disable <file>`.
+
+`release.yml` skips the step that updates upstream's Homebrew tap. It is the
+one workflow file the fork changes, along with a fixed `project_name` in
+`.goreleaser.yaml`.
+
+## Releasing
+
+Versions are `v<upstream version>-fork.<n>`, such as `v282-fork.6`.
+
+1. Write `changelog/<tag>.md` on `main`. Its first line is a heading, and the
+   rest becomes the release notes. The build stops without it.
+2. Push the tag. GitHub builds every platform and publishes the archives with
+   their checksums.
+3. Check that `scripts/install.sh` finds the release.

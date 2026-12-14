@@ -1,5 +1,9 @@
 version: 2
 
+# Otherwise taken from the repository's name. scripts/install.sh and setups that
+# pin a release look for llama-swap_<version>_<os>_<arch>.
+project_name: llama-swap
+
 builds:
   - env:
       - CGO_ENABLED=0
