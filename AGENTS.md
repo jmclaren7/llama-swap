@@ -29,16 +29,20 @@ While working:
    conversation too, then carry on with work that does not depend on the
    answer. When the answer comes, write it in the issue and take the label off.
 
+5. A review bot comments on each pull request within a few minutes. Read its
+   findings (`gh api repos/{owner}/{repo}/pulls/<n>/comments`), fix or answer
+   each one, and put fixes in a new commit. An open finding is a loose end.
+
 Stopping, for any reason, including to wait for an answer:
 
-5. Commit and push everything to its branch, and open a pull request, as a
+6. Commit and push everything to its branch, and open a pull request, as a
    draft when it is unfinished. The body links its issue (`fix: #12`, or
    `update: #12` when the issue stays open).
-6. Comment on each issue touched: what is done, what was tested and how, what
+7. Comment on each issue touched: what is done, what was tested and how, what
    is left, and what it waits for.
 
 The session is done when `git status` is clean, every branch with work on it
-has a pull request, and someone reading only the issues could continue.
+has a pull request with no open findings, and someone reading only the issues could continue.
 
 ## What waits for the owner
 
