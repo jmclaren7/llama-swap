@@ -7,10 +7,14 @@
   import * as Card from "$lib/components/ui/card/index.js";
   import type { Model } from "../../lib/types";
   import {
+    componentBase,
+    componentChanges,
     fetchModelSettings,
+    imageEngine,
     listModelOptions,
     optionChanges,
     optionProblem,
+    optionsForEngine,
     projectorBase,
     removeModel,
     updateModel,
@@ -22,6 +26,7 @@
   import { DownloadError, fetchDownloads, type ModelDraft } from "../../lib/downloadsApi";
   import ModelOptionsForm from "./ModelOptionsForm.svelte";
   import ProjectorField from "./ProjectorField.svelte";
+  import ComponentFields from "./ComponentFields.svelte";
   import AddModelPanel from "../downloads/AddModelPanel.svelte";
 
   interface Props {
@@ -45,6 +50,8 @@
   let baseOptions = $state<Record<string, string>>({});
   let projector = $state("");
   let baseProjector = $state("");
+  let components = $state<Record<string, string>>({});
+  let baseComponents = $state<Record<string, string>>({});
 
   let preview = $state<ModelChange | null>(null);
   let problem = $state("");
@@ -64,7 +71,10 @@
   let sequence = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
-  let features = $derived((model.info?.file?.features ?? []).map((f) => f.key));
+  // An image model runs another server, with its own options and files.
+  let isImage = $derived(settings?.engine === imageEngine);
+  let options = $derived(optionsForEngine(catalog, settings?.engine));
+  let features = $derived(isImage ? ["image"] : (model.info?.file?.features ?? []).map((f) => f.key));
   let relativeFile = $derived.by(() => {
     const path = model.info?.path ?? "";
     if (modelsDir === "" || !path.startsWith(modelsDir + "/")) return "";
@@ -78,7 +88,7 @@
   let fieldProblem = $derived.by(() => {
     if (whole(ttl) === undefined) return "Unload after must be a whole number of seconds.";
     if (Object.values(capacities).some((text) => whole(text) === undefined)) return "A capacity must be a whole number.";
-    return catalog.map((option) => optionProblem(option, optionValues[option.key] ?? "")).find((p) => p !== "") ?? "";
+    return options.map((option) => optionProblem(option, optionValues[option.key] ?? "")).find((p) => p !== "") ?? "";
   });
 
   function changes(): ModelUpdate {
@@ -94,9 +104,11 @@
       if (value !== undefined && value !== capacity.value) pools[capacity.pool] = value;
     }
     if (Object.keys(pools).length > 0) update.capacities = pools;
-    const options = optionChanges(baseOptions, optionValues);
-    if (Object.keys(options).length > 0) update.options = options;
+    const changed = optionChanges(baseOptions, optionValues);
+    if (Object.keys(changed).length > 0) update.options = changed;
     if (projector !== baseProjector) update.projector = projector;
+    const files = componentChanges(baseComponents, components);
+    if (Object.keys(files).length > 0) update.components = files;
     return update;
   }
 
@@ -113,6 +125,8 @@
     optionValues = { ...baseOptions };
     baseProjector = projectorBase(got.projector, got.projectors?.current ?? "");
     projector = baseProjector;
+    baseComponents = componentBase(got.component_slots ?? []);
+    components = { ...baseComponents };
     preview = null;
     problem = "";
   }
@@ -301,7 +315,16 @@
               />
             </div>
           {/each}
-          {#if model.info}
+          {#if settings.component_slots}
+            <ComponentFields
+              slots={settings.component_slots}
+              files={settings.component_files}
+              bind:values={components}
+              base={baseComponents}
+              idPrefix="model-settings"
+              onchange={edited}
+            />
+          {:else if model.info}
             <ProjectorField
               bind:value={projector}
               base={baseProjector}
@@ -313,10 +336,15 @@
           <button type="submit" class="hidden" tabindex="-1" aria-hidden="true"></button>
         </form>
 
-        {#if catalog.length > 0 && model.info}
-          <h4 class="mt-4 mb-2 text-sm font-semibold">llama-server options</h4>
+        {#if options.length > 0 && model.info}
+          <h4 class="mt-4 mb-2 text-sm font-semibold">{isImage ? "sd-server options" : "llama-server options"}</h4>
+          {#if isImage}
+            <p class="text-muted-foreground mb-2 text-xs">
+              The image settings are defaults. A request that names its own size, steps or seed gets those.
+            </p>
+          {/if}
           <ModelOptionsForm
-            options={catalog}
+            {options}
             bind:values={optionValues}
             base={baseOptions}
             {features}

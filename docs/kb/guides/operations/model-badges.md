@@ -2,8 +2,8 @@
 title: What the model badges mean and where they come from
 summary: The web UI shows what a model is and how it runs before it is ever loaded, from its GGUF file and its cmd. Set store.path to keep what servers report across restarts.
 category: guides
-tags: [web-ui, capabilities, gguf, mtp, moe, ngram, store]
-config_keys: [store.path, models.*.cmd]
+tags: [web-ui, capabilities, gguf, mtp, moe, ngram, store, image-generation, sd-server]
+config_keys: [store.path, models.*.cmd, models.*.capabilities]
 updated: 2026-12-13
 ---
 
@@ -21,9 +21,37 @@ a model can do and how it is run. They come from three places.
 A badge with a dashed outline is something the file can do that the `cmd`
 leaves unused, such as an MTP head with no `--spec-type draft-mtp`.
 
-Only llama-server on a GGUF file is read this way. Other servers give the
-same flags other meanings, so their models show what the server reports and
-nothing else.
+Two servers are read this way: llama-server on a GGUF file, and
+stable-diffusion.cpp's sd-server (below). Other servers give the same flags
+other meanings, so their models show what the server reports and nothing
+else.
+
+## Image models
+
+A model whose `cmd` runs `sd-server` is an image model. Its badges come from
+the `cmd` alone: the backend, the number of steps, and whether it frees its
+memory when idle. The files of such a model say almost nothing about
+themselves, so the diffusion model is recognised by the `--diffusion-model`
+argument, and its VAE and text encoder are listed on the Details tab.
+
+sd-server does not report what a model can do. Declare it in the config, or
+the model gets no Image Gen badge and is left out of the Playground's image
+tab:
+
+```yaml
+models:
+  minimax-h3-image:
+    cmd: |
+      sd-server --listen-port ${PORT}
+      --diffusion-model /models/minimax_h3_image_pruned-UD-Q4_K_XL.gguf
+      --vae /models/minimax-h3-image/diffusion_pytorch_model.safetensors
+      --llm /models/qwen3vl_32b_minimax_h3-Q4_K_M.gguf
+      --cfg-scale 1.0 --steps 6 --sampling-method euler --sigmas minimax-h3-image
+    checkEndpoint: /v1/models      # sd-server has no /health
+    capabilities:
+      in: [text, image]            # image: it also edits images
+      out: [image]
+```
 
 ## Keeping what servers report
 

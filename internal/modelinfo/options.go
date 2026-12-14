@@ -48,6 +48,25 @@ type Option struct {
 	// For names the file feature this option is about, so the UI can put it
 	// forward for the models that have it.
 	For string `json:"for,omitempty"`
+	// Engine is the server the option belongs to. "" is llama-server.
+	Engine string `json:"engine,omitempty"`
+}
+
+// Engines are the servers whose arguments the catalog knows.
+const (
+	EngineLlama = "llama-server"
+	EngineSD    = "sd-server"
+)
+
+// ForImage is the For value of the image options worth showing first.
+const ForImage = "image"
+
+// EngineName is the server the option belongs to.
+func (o Option) EngineName() string {
+	if o.Engine == "" {
+		return EngineLlama
+	}
+	return o.Engine
 }
 
 func rng(min, max float64) (*float64, *float64) { return &min, &max }
@@ -80,6 +99,9 @@ const (
 	groupSampling  = "Sampling defaults"
 	groupVision    = "Vision"
 	groupPerf      = "Performance"
+
+	groupImage       = "Image defaults"
+	groupImageMemory = "Image memory"
 )
 
 var kvTypes = []string{"f32", "f16", "bf16", "f8_e4m3", "q8_0", "q4_0", "q4_1", "iq4_nl", "q5_0", "q5_1"}
@@ -123,6 +145,71 @@ func buildCatalog() []Option {
 		"--cache-ram", "-cram")
 	cacheRAM.Unit = "MiB"
 
+	return append(sdOptions(), llamaOptions(lazy, spec, gpuLayers, cpuMoE, cacheRAM)...)
+}
+
+// sdOptions are stable-diffusion.cpp's sd-server arguments. Their keys start
+// with sd-, because several share a spelling with a llama-server argument.
+// The generation ones are defaults: a request can ask for other values.
+func sdOptions() []Option {
+	samplers := []string{
+		"euler", "euler_a", "heun", "dpm2", "dpm++2s_a", "dpm++2m", "dpm++2mv2", "ipndm", "ipndm_v", "lcm",
+		"ddim_trailing", "tcd", "res_multistep", "res_2s", "er_sde", "euler_cfg_pp", "euler_a_cfg_pp", "euler_ge",
+		"dpm++2m_sde", "dpm++2m_sde_bt", "lms",
+	}
+	schedulers := []string{
+		"discrete", "karras", "exponential", "ays", "gits", "sgm_uniform", "simple", "smoothstep", "kl_optimal", "lcm",
+		"bong_tangent", "ltx2", "logit_normal", "flux2", "flux", "beta", "llada_image",
+	}
+	sigmas := []string{
+		"qwen-image-2.1-turbo", "p-h3-image", "minimax-h3-image", "hyperflow-h3-flash-4", "hyperflow-h3-flash-6", "hyperflow-h3-flash-8",
+	}
+
+	steps := intOpt("sd-steps", groupImage, "Steps", "Sampling steps per image. A distilled model is made for one number of steps.", "20", 1, 1000, "--steps")
+	width := intOpt("sd-width", groupImage, "Width", "Image width in pixels when a request names no size.", "512", 64, 16384, "--width", "-W")
+	height := intOpt("sd-height", groupImage, "Height", "Image height in pixels when a request names no size.", "512", 64, 16384, "--height", "-H")
+	cfg := floatOpt("sd-cfg-scale", groupImage, "CFG scale", "How strongly the prompt is followed. 1 turns guidance off, which is what a distilled model expects.", "7.0", 0, 100, "--cfg-scale")
+	sampler := choiceOpt("sd-sampling-method", groupImage, "Sampler", "", "by model", samplers, "--sampling-method")
+	residency := intOpt("sd-weight-residency-ttl", groupImageMemory, "Keep files loaded",
+		"Seconds the model's files stay loaded after a request. -1 keeps them until the model is unloaded, 0 frees them at once: each image then loads them again, which takes a few seconds.",
+		"-1", -1, 86400, "--weight-residency-ttl")
+	residency.Unit = "s"
+	for _, o := range []*Option{&steps, &width, &height, &cfg, &sampler, &residency} {
+		o.For = ForImage
+	}
+	maxVRAM := floatOpt("sd-max-vram", groupImageMemory, "GPU memory budget",
+		"Most GPU memory the model's files and buffers may take. What does not fit stays in system RAM and is slower. 0 uses what is free.",
+		"0", -1024, 1024, "--max-vram")
+	maxVRAM.Unit = "GiB"
+	maxRAM := floatOpt("sd-max-ram", groupImageMemory, "System RAM budget", "Most system RAM the model's files may take. 0 is no limit.", "0", 0, 4096, "--max-ram")
+	maxRAM.Unit = "GiB"
+
+	opts := []Option{
+		steps, width, height, cfg, sampler,
+		choiceOpt("sd-scheduler", groupImage, "Scheduler", "How the noise levels of the steps are spaced.", "by model", schedulers, "--scheduler"),
+		choiceOpt("sd-sigmas", groupImage, "Sigma preset", "A fixed list of noise levels made for one model. It replaces the scheduler.", "none", sigmas, "--sigmas"),
+		floatOpt("sd-guidance", groupImage, "Distilled guidance", "For models that take the guidance scale as an input.", "3.5", 0, 100, "--guidance"),
+		floatOpt("sd-img-cfg-scale", groupImage, "Image CFG scale", "How strongly an edit follows its reference image.", "the CFG scale", 0, 100, "--img-cfg-scale"),
+		floatOpt("sd-strength", groupImage, "Strength", "How far image-to-image moves away from the input image.", "0.75", 0, 1, "--strength"),
+		intOpt("sd-seed", groupImage, "Seed", "A negative value picks a new seed for each image.", "random", -1, 1<<31-1, "--seed", "-s"),
+		choiceOpt("sd-rng", groupImage, "Random numbers", "cpu gives the same image for a seed on every backend.", "cuda", []string{"std_default", "cuda", "cpu"}, "--rng"),
+
+		residency,
+		switchOpt("sd-offload-to-cpu", groupImageMemory, "Keep weights in RAM",
+			"Hold the files in system RAM and copy each to the GPU only while it is used.", "off", []string{"--offload-to-cpu"}, nil),
+		maxVRAM, maxRAM,
+		switchOpt("sd-vae-tiling", groupImageMemory, "VAE tiling", "Decode the image in tiles, which takes less memory on large images.", "off", []string{"--vae-tiling"}, nil),
+		choiceOpt("sd-auto-fit", groupImageMemory, "Fit to free memory", "Move files between the GPU and system RAM to fit what is free.", "on", []string{"on", "off"}, "--auto-fit"),
+		choiceOpt("sd-flash-attn", groupImageMemory, "Flash attention", "", "auto", []string{"on", "off", "auto"}, "--flash-attn"),
+		intOpt("sd-threads", groupImageMemory, "CPU threads", "", "all cores", 1, 1024, "--threads", "-t"),
+	}
+	for i := range opts {
+		opts[i].Engine = EngineSD
+	}
+	return opts
+}
+
+func llamaOptions(lazy, spec, gpuLayers, cpuMoE, cacheRAM Option) []Option {
 	return []Option{
 		intOpt("ctx-size", groupContext, "Context size",
 			"Tokens of context. 0 takes the model's own. Memory use grows with it, so re-check the capacity after changing it.",
@@ -199,9 +286,20 @@ func buildCatalog() []Option {
 	}
 }
 
-// Options returns the catalog, in display order.
+// Options returns the catalog of every engine, in display order.
 func Options() []Option {
 	return catalog
+}
+
+// OptionsFor returns one engine's options.
+func OptionsFor(engine string) []Option {
+	var out []Option
+	for _, o := range catalog {
+		if o.EngineName() == engine {
+			out = append(out, o)
+		}
+	}
+	return out
 }
 
 // FindOption returns the catalog entry with the given key.

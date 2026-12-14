@@ -12,10 +12,20 @@
     type AddModelRequest,
     type ModelDraft,
   } from "../../lib/downloadsApi";
-  import { listModelOptions, optionChanges, optionProblem, type ModelOption } from "../../lib/configApi";
+  import {
+    componentBase,
+    componentChanges,
+    imageEngine,
+    listModelOptions,
+    optionChanges,
+    optionProblem,
+    optionsForEngine,
+    type ModelOption,
+  } from "../../lib/configApi";
   import { models } from "../../stores/api";
   import ModelOptionsForm from "../model/ModelOptionsForm.svelte";
   import ProjectorField from "../model/ProjectorField.svelte";
+  import ComponentFields from "../model/ComponentFields.svelte";
 
   interface Props {
     /** Path of the file, relative to the models directory. */
@@ -47,12 +57,19 @@
   // chosen. Only a choice that differs is sent, so a plain copy stays one.
   let suggestedProjector = $state("");
   let projector = $state("");
+  // The same for an image model's files.
+  let suggestedComponents = $state<Record<string, string>>({});
+  let components = $state<Record<string, string>>({});
 
   // What the copied model's cmd sets and its ttl: the starting point for the
   // options, and what a value has to differ from to be sent.
   let template = $derived($models.find((m) => m.id === from));
   let baseOptions = $derived(template?.info?.options ?? {});
   let baseTTL = $derived(template?.ttl ?? 0);
+  // The new model runs the copied model's server, with that server's options.
+  let isImage = $derived(draft?.engine === imageEngine);
+  let options = $derived(optionsForEngine(catalog, draft?.engine));
+  let shownFeatures = $derived(isImage ? ["image"] : features);
 
   // Every keystroke asks the server for the draft again, so an answer is
   // only used while it is still the latest one asked for.
@@ -68,7 +85,7 @@
   );
   let ttlProblem = $derived(/^\d*$/.test(ttl.trim()) ? "" : "Unload after must be a whole number of seconds.");
   let optionsProblem = $derived(
-    catalog.map((option) => optionProblem(option, optionValues[option.key] ?? "")).find((p) => p !== "") ?? "",
+    options.map((option) => optionProblem(option, optionValues[option.key] ?? "")).find((p) => p !== "") ?? "",
   );
   let problem = $derived(error || capacityProblem || ttlProblem || optionsProblem || draft?.problem || "");
   let canSave = $derived(draft?.block !== undefined && draft.block !== "" && problem === "" && !pending && !saving);
@@ -81,9 +98,11 @@
     }
     const wanted: AddModelRequest = { file, from, id: id.trim(), name: name.trim(), description: description.trim(), capacities: values };
     if (/^\d+$/.test(ttl.trim()) && Number(ttl.trim()) !== baseTTL) wanted.ttl = Number(ttl.trim());
-    const options = optionChanges(baseOptions, optionValues);
-    if (Object.keys(options).length > 0) wanted.options = options;
+    const changed = optionChanges(baseOptions, optionValues);
+    if (Object.keys(changed).length > 0) wanted.options = changed;
     if (projector !== suggestedProjector) wanted.projector = projector;
+    const files = componentChanges(suggestedComponents, components);
+    if (Object.keys(files).length > 0) wanted.components = files;
     return wanted;
   }
 
@@ -117,6 +136,8 @@
         capacities = Object.fromEntries(got.capacities.map((c) => [c.pool, String(c.value)]));
         suggestedProjector = got.projector || got.projector_path || "";
         projector = suggestedProjector;
+        suggestedComponents = componentBase(got.component_slots ?? []);
+        components = { ...suggestedComponents };
       }
     } catch (cause) {
       if (mine !== sequence) return;
@@ -252,7 +273,16 @@
         </div>
       </div>
 
-      {#if draft.from}
+      {#if draft.from && draft.component_slots}
+        <ComponentFields
+          slots={draft.component_slots}
+          files={draft.component_files}
+          bind:values={components}
+          base={suggestedComponents}
+          idPrefix="add-model"
+          onchange={edited}
+        />
+      {:else if draft.from}
         <ProjectorField bind:value={projector} base={suggestedProjector} choices={draft.projectors} idPrefix="add-model" onchange={edited} />
         {#if draft.projector_note && projector === suggestedProjector}
           <p class="text-xs text-amber-700 sm:col-span-2 dark:text-amber-400">{draft.projector_note}</p>
@@ -271,13 +301,13 @@
       </p>
     {/if}
 
-    {#if catalog.length > 0 && draft.from}
+    {#if options.length > 0 && draft.from}
       <div class="mt-3">
         <ModelOptionsForm
-          options={catalog}
+          {options}
           bind:values={optionValues}
           base={baseOptions}
-          {features}
+          features={shownFeatures}
           idPrefix="add-model"
           onchange={edited}
         />

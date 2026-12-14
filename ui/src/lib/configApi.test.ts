@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  componentBase,
+  componentChanges,
   featuredOptions,
   groupOptions,
   isOutsideProjector,
+  optionsForEngine,
   optionChanges,
   optionChoices,
   optionProblem,
@@ -101,5 +104,30 @@ describe("vision projectors", () => {
     expect(isOutsideProjector("/elsewhere/mmproj.gguf", [made, wide])).toBe(true);
     expect(isOutsideProjector("qwen4/mmproj-F16.gguf", [made, wide])).toBe(false);
     expect(isOutsideProjector("", [made])).toBe(false);
+  });
+});
+
+describe("image models", () => {
+  const steps: ModelOption = { key: "sd-steps", group: "Image defaults", label: "Steps", kind: "int", flags: ["--steps"], engine: "sd-server", for: "image" };
+  const threads: ModelOption = { key: "sd-threads", group: "Image memory", label: "CPU threads", kind: "int", flags: ["--threads", "-t"], engine: "sd-server" };
+
+  it("shows each server its own options", () => {
+    const all = [ctx, lazy, steps, threads];
+    expect(optionsForEngine(all, "sd-server").map((o) => o.key)).toEqual(["sd-steps", "sd-threads"]);
+    expect(optionsForEngine(all, "llama-server").map((o) => o.key)).toEqual(["ctx-size", "lazy-mode"]);
+    expect(optionsForEngine(all, undefined).map((o) => o.key)).toEqual(["ctx-size", "lazy-mode"]);
+    expect(featuredOptions(optionsForEngine(all, "sd-server"), ["image"]).map((o) => o.key)).toEqual(["sd-steps"]);
+  });
+
+  it("sends only the files that were changed", () => {
+    const base = componentBase([
+      { role: "vae", label: "VAE", path: "/opt/models/img/vae.safetensors", current: "img/vae.safetensors" },
+      { role: "llm", label: "Text encoder", path: "/elsewhere/encoder.gguf", current: "" },
+      { role: "connectors", label: "Embeddings connectors", path: "", current: "" },
+    ]);
+    expect(base).toEqual({ vae: "img/vae.safetensors", llm: "/elsewhere/encoder.gguf", connectors: "" });
+    expect(componentChanges(base, { ...base })).toEqual({});
+    expect(componentChanges(base, { ...base, llm: "small.gguf", vae: "" })).toEqual({ llm: "small.gguf", vae: "" });
+    expect(componentChanges(base, { vae: "img/vae.safetensors", llm: "/elsewhere/encoder.gguf" })).toEqual({});
   });
 });

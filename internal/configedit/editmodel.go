@@ -31,6 +31,11 @@ type Settings struct {
 	// Projector is the vision projector the cmd loads, macros expanded, or
 	// "" when it loads none.
 	Projector string `json:"projector"`
+	// Engine is the server the cmd runs, which decides the options it takes.
+	Engine string `json:"engine"`
+	// Components are the files an image model's cmd loads beside its
+	// diffusion model, macros expanded.
+	Components []modelinfo.Component `json:"components"`
 }
 
 // Update changes a model in place. A nil field is left as it is.
@@ -49,6 +54,10 @@ type Update struct {
 	// Projector is the vision projector's path as it goes into the cmd. Nil
 	// leaves the cmd's projector, "" takes it out.
 	Projector *string
+	// Components sets the files an image model loads beside its diffusion
+	// model, by modelinfo component role, to a path as it goes into the cmd.
+	// "" takes one out.
+	Components map[string]string
 	// Check sees the model as the loader produced it, before anything is
 	// written.
 	Check func(config.ModelConfig) error
@@ -95,9 +104,14 @@ func (e *Editor) ModelSettings(id string) (Settings, error) {
 	s := Settings{
 		ID: id, Source: f.path, Name: model.Name, Description: model.Description,
 		TTL: model.UnloadAfter, Capacities: []Capacity{}, Options: map[string]string{},
+		Engine: engineOf(model.Cmd), Components: []modelinfo.Component{},
 	}
-	if options := modelinfo.ParseCmd(model.Cmd).Options(); options != nil {
+	args := modelinfo.ParseCmd(model.Cmd)
+	if options := args.Options(); options != nil {
 		s.Options = options
+	}
+	if components := args.Components(); components != nil {
+		s.Components = components
 	}
 	s.Projector, _ = ProjectorArg(model.Cmd)
 	b, err := findBlock(files, id)
@@ -187,17 +201,17 @@ func (e *Editor) UpdateModel(u Update, write bool) (Changed, error) {
 	if err := checkSettings(u.Capacities, u.TTL); err != nil {
 		return Changed{}, err
 	}
-	if err := checkProjectorArg(u.Projector); err != nil {
-		return Changed{}, err
-	}
-	options, err := normalizeOptions(u.Options)
-	if err != nil {
-		return Changed{}, err
-	}
-
 	before, err := config.LoadConfigSources(e.ConfigPath, e.ConfigDir)
 	if err != nil {
 		return Changed{}, fmt.Errorf("%w: the config on disk does not load, fix it first: %v", ErrUnsupported, err)
+	}
+	engine := engineOf(before.Models[u.ID].Cmd)
+	options, err := normalizeOptions(u.Options, engine)
+	if err != nil {
+		return Changed{}, err
+	}
+	if err := checkFileArguments(engine, u.Projector, u.Components); err != nil {
+		return Changed{}, err
 	}
 	files, err := e.load()
 	if err != nil {
@@ -210,6 +224,7 @@ func (e *Editor) UpdateModel(u Update, write bool) (Changed, error) {
 	body, err := b.apply(rewrite{
 		id: u.ID, name: u.Name, description: u.Description, capacities: u.Capacities,
 		capacityNote: u.CapacityNote, scalars: ttlScalar(u.TTL), options: options, projector: u.Projector,
+		components: u.Components,
 	})
 	if err != nil {
 		return Changed{}, err
@@ -238,6 +253,9 @@ func (e *Editor) UpdateModel(u Update, write bool) (Changed, error) {
 		if err := checkProjector(cmd, u.Projector); err != nil {
 			return Changed{}, fmt.Errorf("%w: %v", ErrUnsupported, err)
 		}
+		if err := checkComponents(cmd, u.Components); err != nil {
+			return Changed{}, fmt.Errorf("%w: %v", ErrUnsupported, err)
+		}
 		return out, nil
 	}
 	f.apply([]edit{{line: b.keyLine + 1, remove: b.end - b.keyLine - 1, insert: insert}})
@@ -258,6 +276,9 @@ func (e *Editor) UpdateModel(u Update, write bool) (Changed, error) {
 		return Changed{}, fmt.Errorf("%w: %v", ErrUnsupported, err)
 	}
 	if err := checkProjector(model.Cmd, u.Projector); err != nil {
+		return Changed{}, fmt.Errorf("%w: %v", ErrUnsupported, err)
+	}
+	if err := checkComponents(model.Cmd, u.Components); err != nil {
 		return Changed{}, fmt.Errorf("%w: %v", ErrUnsupported, err)
 	}
 	if u.Check != nil {

@@ -89,6 +89,10 @@ export const capabilityBadgeClass: Record<string, string> = {
   slots: "bg-pink-500/15 text-pink-700 dark:text-pink-300",
   kv: "bg-purple-500/15 text-purple-700 dark:text-purple-300",
   lora: "bg-red-500/15 text-red-700 dark:text-red-300",
+  // image model features
+  steps: "bg-pink-500/15 text-pink-700 dark:text-pink-300",
+  residency: "bg-yellow-500/15 text-yellow-700 dark:text-yellow-300",
+  offload: "bg-cyan-500/15 text-cyan-700 dark:text-cyan-300",
 };
 
 // Classes for a badge: its color, and a dashed outline in place of the fill
@@ -105,6 +109,13 @@ export function fileBadges(file: ModelFileInfo | undefined): CapabilityBadge[] {
   const badges: CapabilityBadge[] = [];
   if (file.kind === "projector") badges.push({ key: "vision", label: "Vision projector", title: "Loaded beside a model with --mmproj to give it image input" });
   if (file.kind === "embedding") badges.push({ key: "embeddings", label: "Embeddings" });
+  if (file.kind === "diffusion") {
+    badges.push({
+      key: "image_generation",
+      label: "Diffusion model",
+      title: "The core of an image model. stable-diffusion.cpp runs it with a VAE and a text encoder beside it",
+    });
+  }
   if (file.size_label) badges.push({ key: "file:size", label: file.size_label, title: "Parameters" });
   if (file.quant) badges.push({ key: "file:quant", label: file.quant, title: "Quantization" });
   for (const feature of file.features ?? []) {

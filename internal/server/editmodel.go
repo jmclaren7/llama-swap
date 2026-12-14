@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mostlygeek/llama-swap/internal/config"
 	"github.com/mostlygeek/llama-swap/internal/configedit"
 	"github.com/mostlygeek/llama-swap/internal/modelinfo"
 	"github.com/mostlygeek/llama-swap/internal/swaputil"
@@ -25,6 +26,10 @@ type apiUpdateModel struct {
 	// its path relative to it, to load beside the model. "" takes the
 	// projector out of the cmd.
 	Projector *string `json:"projector"`
+	// Components sets the files an image model loads beside its diffusion
+	// model, by role (vae, llm, ...), to a file in the models directory, by
+	// its path relative to it. "" takes one out of the cmd.
+	Components map[string]string `json:"components"`
 }
 
 // apiModelSettings is the answer to GET /api/config/models/{model}.
@@ -33,6 +38,11 @@ type apiModelSettings struct {
 	// Projectors is absent when llama-swap runs without -models-dir, which
 	// is where a projector is picked from.
 	Projectors *apiProjectors `json:"projectors,omitempty"`
+	// ComponentSlots are the files an image model loads beside its diffusion
+	// model. ComponentFiles are the ones a slot can be set to; they are
+	// absent without -models-dir.
+	ComponentSlots []apiComponentSlot `json:"component_slots,omitempty"`
+	ComponentFiles []apiComponentFile `json:"component_files,omitempty"`
 }
 
 type apiModelOptions struct {
@@ -79,7 +89,18 @@ func (s *Server) handleAPIGetModelConfig(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	out := apiModelSettings{Settings: settings}
-	if m := s.downloads.Load(); m != nil {
+	m := s.downloads.Load()
+	switch {
+	case settings.Engine == modelinfo.EngineSD:
+		overrides := map[string]string{}
+		for _, c := range settings.Components {
+			overrides[c.Role] = c.Path
+		}
+		out.ComponentSlots = componentSlots(m, "", overrides)
+		if m != nil {
+			out.ComponentFiles, _ = s.componentFiles(m)
+		}
+	case m != nil:
 		file, _ := configedit.ModelArg(s.cfg.Models[id].Cmd)
 		if choices, err := s.projectorChoices(m, file); err == nil {
 			out.Projectors = &apiProjectors{Current: inModelsDir(m, settings.Projector), Choices: choices}
@@ -123,6 +144,26 @@ func (s *Server) handleAPIUpdateModelConfig(w http.ResponseWriter, r *http.Reque
 			return
 		}
 		update.Projector, update.Check = &arg, projectorCheck(abs)
+	}
+	if len(req.Components) > 0 {
+		written, file := s.modelArgs(editor, id)
+		components, loads, err := s.componentArgs(s.downloads.Load(), req.Components, written, file)
+		if err != nil {
+			s.modelEditError(w, r, "change a model", err)
+			return
+		}
+		update.Components = components
+		if len(loads) > 0 {
+			projector := update.Check
+			update.Check = func(model config.ModelConfig) error {
+				if projector != nil {
+					if err := projector(model); err != nil {
+						return err
+					}
+				}
+				return componentsCheck(loads)(model)
+			}
+		}
 	}
 	write := !dryRun(r)
 	changed, err := editor.UpdateModel(update, write)

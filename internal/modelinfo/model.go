@@ -69,11 +69,91 @@ func (a Args) Option(o Option) (string, bool) {
 	return "off", true
 }
 
-// Options returns every catalog option the cmd sets, by option key, or nil
-// when it sets none.
+// Engine names the server the cmd runs: sd-server for stable-diffusion.cpp,
+// llama-server for llama.cpp, or "" for one the catalog does not know.
+func (a Args) Engine() string {
+	if len(a) == 0 {
+		return ""
+	}
+	binary := strings.ToLower(filepath.Base(a[0]))
+	switch {
+	case strings.HasPrefix(binary, "sd-server"), strings.HasPrefix(binary, "sd-cli"), a.Has("--diffusion-model"):
+		return EngineSD
+	case strings.Contains(binary, "llama"):
+		return EngineLlama
+	}
+	if path, _ := a.Value("-m", "--model"); strings.HasSuffix(strings.ToLower(path), ".gguf") {
+		return EngineLlama
+	}
+	return ""
+}
+
+// ModelFile returns the file the cmd loads as its model: the diffusion model
+// of an image model, the -m file otherwise.
+func (a Args) ModelFile() string {
+	if path, ok := a.Value("--diffusion-model"); ok {
+		return path
+	}
+	path, _ := a.Value("-m", "--model")
+	return path
+}
+
+// ComponentRole is a kind of file an image model loads beside its diffusion
+// model, and the argument that names it.
+type ComponentRole struct {
+	Role  string   `json:"role"`
+	Label string   `json:"label"`
+	Flags []string `json:"flags"`
+}
+
+var componentRoles = []ComponentRole{
+	{"vae", "VAE", []string{"--vae"}},
+	{"llm", "Text encoder", []string{"--llm", "--qwen2vl"}},
+	{"llm_vision", "Text encoder's vision tower", []string{"--llm_vision", "--qwen2vl_vision"}},
+	{"connectors", "Embeddings connectors", []string{"--embeddings-connectors"}},
+	{"clip_l", "CLIP-L text encoder", []string{"--clip_l"}},
+	{"clip_g", "CLIP-G text encoder", []string{"--clip_g"}},
+	{"t5xxl", "T5-XXL text encoder", []string{"--t5xxl"}},
+}
+
+// ComponentRoles lists the component kinds, the usual ones first.
+func ComponentRoles() []ComponentRole {
+	return componentRoles
+}
+
+// FindComponentRole returns the component kind with the given role.
+func FindComponentRole(role string) (ComponentRole, bool) {
+	for _, r := range componentRoles {
+		if r.Role == role {
+			return r, true
+		}
+	}
+	return ComponentRole{}, false
+}
+
+// Component is a file an image model's cmd loads beside its diffusion model.
+type Component struct {
+	Role  string `json:"role"`
+	Label string `json:"label"`
+	Path  string `json:"path"`
+}
+
+// Components returns the component files the cmd names.
+func (a Args) Components() []Component {
+	var out []Component
+	for _, r := range componentRoles {
+		if path, ok := a.Value(r.Flags...); ok {
+			out = append(out, Component{Role: r.Role, Label: r.Label, Path: path})
+		}
+	}
+	return out
+}
+
+// Options returns every catalog option of the cmd's engine that the cmd
+// sets, by option key, or nil when it sets none.
 func (a Args) Options() map[string]string {
 	var out map[string]string
-	for _, o := range catalog {
+	for _, o := range OptionsFor(a.Engine()) {
 		if v, ok := a.Option(o); ok {
 			if out == nil {
 				out = make(map[string]string)
@@ -86,8 +166,13 @@ func (a Args) Options() map[string]string {
 
 // Model is what can be said about a configured model without loading it.
 type Model struct {
-	// Path is the model file the cmd names.
+	// Engine is the server the cmd runs: llama-server or sd-server.
+	Engine string `json:"engine"`
+	// Path is the model file the cmd names. For an image model it is the
+	// diffusion model.
 	Path string `json:"path,omitempty"`
+	// Components are the files an image model loads beside it.
+	Components []Component `json:"components,omitempty"`
 	// Projector is the vision projector the cmd loads beside the model.
 	Projector string `json:"projector,omitempty"`
 	// File is absent when the file is missing or is not a GGUF.
@@ -113,21 +198,72 @@ var backends = []struct{ marker, label string }{
 // a vision projector, the one to write first.
 var ProjectorFlags = []string{"--mmproj", "-mm"}
 
+// backendFeature says which build of the server the cmd runs, going by the
+// binary's name.
+func backendFeature(args Args, server string) (Feature, bool) {
+	binary := strings.ToLower(filepath.Base(args[0]))
+	for _, b := range backends {
+		if strings.Contains(binary, b.marker) {
+			detail := "Runs on the " + b.label + " build of " + server
+			if dev, ok := args.Value("--device", "-dev"); ok {
+				detail += ", device " + dev
+			}
+			return Feature{Key: FeatureBackend, Label: b.label, Detail: detail}, true
+		}
+	}
+	return Feature{}, false
+}
+
+// describeImage reads the cmd of an image model, which runs
+// stable-diffusion.cpp's sd-server.
+func describeImage(args Args, files *Files) *Model {
+	m := &Model{Engine: EngineSD, Path: args.ModelFile(), Components: args.Components(), Options: args.Options()}
+	// Making images is what sd-server does. Whether it also edits them
+	// depends on the model, which the cmd does not say.
+	m.Capabilities = []string{"image_generation"}
+	if f, ok := files.Read(m.Path); ok {
+		if f.Kind == KindModel {
+			f.Kind = KindDiffusion
+		}
+		m.File = &f
+	}
+	add := func(key, label, detail string) {
+		m.Features = append(m.Features, Feature{Key: key, Label: label, Detail: detail})
+	}
+	if f, ok := backendFeature(args, "sd-server"); ok {
+		m.Features = append(m.Features, f)
+	}
+	if n := m.Options["sd-steps"]; n != "" {
+		add(FeatureSteps, n+" steps", "An image takes "+n+" sampling steps unless the request asks for another number (--steps)")
+	}
+	switch ttl := m.Options["sd-weight-residency-ttl"]; ttl {
+	case "", "-1":
+	case "0":
+		add(FeatureResidency, "Frees memory when idle", "The model's files are unloaded when a request finishes and loaded again for the next one (--weight-residency-ttl 0)")
+	default:
+		add(FeatureResidency, "Frees memory after "+ttl+" s", "The model's files are unloaded after "+ttl+" seconds without a request (--weight-residency-ttl)")
+	}
+	if m.Options["sd-offload-to-cpu"] == "on" {
+		add(FeatureOffload, "Weights in RAM", "The files are held in system RAM and copied to the GPU only while they are used (--offload-to-cpu)")
+	}
+	return m
+}
+
 // Describe reads a model's cmd, and its file through files. It returns nil
-// for a cmd that does not run llama-server on a GGUF file, because the same
-// flags mean other things to other servers.
+// for a cmd that runs neither llama-server on a GGUF file nor sd-server,
+// because the same flags mean other things to other servers.
 func Describe(cmd string, files *Files) *Model {
 	args := ParseCmd(cmd)
-	if len(args) == 0 {
+	switch args.Engine() {
+	case EngineSD:
+		return describeImage(args, files)
+	case EngineLlama:
+	default:
 		return nil
 	}
 	path, _ := args.Value("-m", "--model")
-	binary := strings.ToLower(filepath.Base(args[0]))
-	if !strings.Contains(binary, "llama") && !strings.HasSuffix(strings.ToLower(path), ".gguf") {
-		return nil
-	}
 
-	m := &Model{Path: path}
+	m := &Model{Engine: EngineLlama, Path: path}
 	var file File
 	if f, ok := files.Read(path); ok {
 		file = f
@@ -153,15 +289,8 @@ func Describe(cmd string, files *Files) *Model {
 		m.Features = append(m.Features, Feature{Key: key, Label: label, Detail: detail})
 	}
 
-	for _, b := range backends {
-		if strings.Contains(binary, b.marker) {
-			detail := "Runs on the " + b.label + " build of llama-server"
-			if dev, ok := args.Value("--device", "-dev"); ok {
-				detail += ", device " + dev
-			}
-			add(FeatureBackend, b.label, detail)
-			break
-		}
+	if f, ok := backendFeature(args, "llama-server"); ok {
+		m.Features = append(m.Features, f)
 	}
 
 	for _, f := range file.Features {

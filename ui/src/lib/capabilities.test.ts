@@ -241,3 +241,25 @@ describe("fileBadges", () => {
     expect(fileBadges(undefined)).toEqual([]);
   });
 });
+
+describe("image model badges", () => {
+  it("calls a diffusion file what it is", () => {
+    expect(fileBadges({ kind: "diffusion", architecture: "hyvid", quant: "UD-Q4_K_XL" }).map((b) => b.label)).toEqual(["Diffusion model", "UD-Q4_K_XL"]);
+  });
+
+  it("lists an image model's capabilities and features", () => {
+    const badges = listCapabilityBadges({
+      capabilities: { image_generation: true, image_to_image: true },
+      info: {
+        engine: "sd-server",
+        capabilities: ["image_generation"],
+        features: [
+          { key: "backend", label: "Vulkan" },
+          { key: "steps", label: "6 steps" },
+        ],
+      },
+    });
+    expect(badges.map((b) => b.label)).toEqual(["Image Gen", "Img→Img", "Vulkan", "6 steps"]);
+    expect(badges.every((b) => badgeClass(b) !== "")).toBe(true);
+  });
+});

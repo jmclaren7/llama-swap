@@ -1,8 +1,8 @@
 ---
 title: Changing a model's settings from the web UI and API
-summary: With -edit-config, change a model's name, ttl, capacity, llama-server options and vision projector, give one file several configurations, and remove a model, from the web UI or API.
+summary: With -edit-config, change a model's name, ttl, capacity, server options, vision projector and image-model files, give one file several configurations, and remove a model.
 category: guides
-tags: [edit-config, web-ui, api, models, llama-server, variants, vision, mmproj, reload]
+tags: [edit-config, web-ui, api, models, llama-server, sd-server, image-generation, variants, vision, mmproj, reload]
 config_keys: [models.*.cmd, models.*.ttl, models.*.name, models.*.description, models.*.capacities]
 updated: 2026-12-13
 ---
@@ -98,6 +98,37 @@ options holds `--mmproj-offload` and the image token limits. A model added
 as a copy keeps the copied model's projector, unless it cannot fit the new
 file; the panel says when it was left out.
 
+## Image models
+
+A model whose `cmd` runs stable-diffusion.cpp's `sd-server` gets that
+server's options in place of llama-server's: steps, size, CFG scale,
+sampler, scheduler, sigma preset and seed, and how memory is used
+(`--weight-residency-ttl`, `--offload-to-cpu`, `--max-vram`, VAE tiling).
+Their keys start with `sd-`, as in `sd-steps`. The image settings are
+defaults: a request that names its own size or steps gets those. An option
+of the other server is refused.
+
+An image model is several files. The Settings tab shows the VAE and the text
+encoder, and any other component the `cmd` names, each with a list of the
+GGUF and safetensors files in the models directory. The files say nothing
+about what they are for, so the list is not filtered: take the ones the
+model's page names. Over the API they are `components`, by role:
+
+```bash
+curl -X PUT http://localhost:8080/api/config/models/minimax-h3-image \
+  -d '{"options": {"sd-steps": "8"}, "components": {"llm": "qwen3vl_4b.gguf", "vae": ""}}'
+```
+
+The roles are `vae`, `llm` (the text encoder), `llm_vision`, `connectors`,
+`clip_l`, `clip_g` and `t5xxl`. `""` takes a file out of the `cmd`. As with
+the projector, a file is named relative to the models directory and written
+with the model's own directory macro.
+
+Another quant of an image model is added like any other file: **Add to
+config** on the Downloads page copies an image model's block and swaps its
+`--diffusion-model`. The first image model has to be written by hand; see
+`guides/operations/model-badges` for a working block.
+
 ## Several configurations of one file
 
 A model file can be in the config more than once. On the **Downloads** page
@@ -149,6 +180,12 @@ after.
   not a projector. Paths outside the directory are never accepted.
 - **403 when choosing a projector.** llama-swap runs without `-models-dir`.
   Taking a projector out works without it.
+- **400: an option of the other server.** `ctx-size` on an image model, or
+  `sd-steps` on a llama-server model. Each model takes the options of the
+  server its `cmd` runs.
+- **404: not a finished GGUF or safetensors file in the models directory.**
+  A component names a file that is not there, is still downloading, or is a
+  vision projector.
 - **422: to add arguments, write the cmd as a block.** The `cmd` is on one
   line or in quotes. Write it as `cmd: |` with the arguments on the lines
   below.

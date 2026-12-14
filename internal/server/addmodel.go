@@ -43,6 +43,11 @@ type apiAddModel struct {
 	// is absent the copied model's projector comes along, unless it cannot
 	// fit the new file.
 	Projector *string `json:"projector"`
+	// Components sets the files an image model loads beside its diffusion
+	// model, by role, to a file in the models directory. "" leaves the new
+	// model without that file. A role that is absent keeps the copied
+	// model's file.
+	Components map[string]string `json:"components"`
 }
 
 type apiDraftCapacity struct {
@@ -78,6 +83,12 @@ type apiModelDraft struct {
 	ProjectorPath string               `json:"projector_path,omitempty"`
 	ProjectorNote string               `json:"projector_note,omitempty"`
 	Projectors    []apiProjectorChoice `json:"projectors"`
+	// Engine is the server the new model runs, the copied model's.
+	// ComponentSlots and ComponentFiles are set for an image model: the
+	// files it loads beside its diffusion model, and the choices for them.
+	Engine         string             `json:"engine,omitempty"`
+	ComponentSlots []apiComponentSlot `json:"component_slots,omitempty"`
+	ComponentFiles []apiComponentFile `json:"component_files,omitempty"`
 	// Source is the config file the block goes into.
 	Source string `json:"source,omitempty"`
 	Block  string `json:"block,omitempty"`
@@ -265,7 +276,23 @@ func (s *Server) draftModel(m *modeldl.Manager, editor *configedit.Editor, req a
 		arg = from.ModelArg[:i+1] + req.File
 	}
 
-	if choices, err := s.projectorChoices(m, abs); err == nil {
+	fromCmd := s.cfg.Models[from.ID].Cmd
+	draft.Engine = modelinfo.ParseCmd(fromCmd).Engine()
+	components, componentLoads := req.Components, map[string]string{}
+	if draft.Engine == modelinfo.EngineSD {
+		if components, componentLoads, err = s.componentArgs(m, req.Components, arg, abs); err != nil {
+			return draft, err
+		}
+		overrides := map[string]string{}
+		for role, written := range components {
+			overrides[role] = componentLoads[role]
+			if written == "" {
+				overrides[role] = ""
+			}
+		}
+		draft.ComponentSlots = componentSlots(m, fromCmd, overrides)
+		draft.ComponentFiles, _ = s.componentFiles(m)
+	} else if choices, err := s.projectorChoices(m, abs); err == nil {
 		draft.Projectors = choices
 	}
 	var projector *string
@@ -342,15 +369,18 @@ func (s *Server) draftModel(m *modeldl.Manager, editor *configedit.Editor, req a
 		TTL:          req.TTL,
 		Options:      req.Options,
 		Projector:    projector,
+		Components:   components,
 		Check: func(model config.ModelConfig) error {
 			got, _ := configedit.ModelArg(model.Cmd)
 			if filepath.Clean(got) != abs {
 				return fmt.Errorf("the copied cmd would load %q, not %s", got, abs)
 			}
 			if wantProjector != "" {
-				return projectorCheck(wantProjector)(model)
+				if err := projectorCheck(wantProjector)(model); err != nil {
+					return err
+				}
 			}
-			return nil
+			return componentsCheck(componentLoads)(model)
 		},
 	}, write)
 	if err != nil {
@@ -376,6 +406,8 @@ func (s *Server) modelEditError(w http.ResponseWriter, r *http.Request, what str
 		status = http.StatusNotFound
 	case errors.Is(err, modeldl.ErrConflict), errors.Is(err, configedit.ErrModelExists):
 		status = http.StatusConflict
+	case errors.Is(err, modeldl.ErrAccess):
+		status = http.StatusForbidden
 	case errors.Is(err, configedit.ErrUnsupported):
 		status = http.StatusUnprocessableEntity
 	default:

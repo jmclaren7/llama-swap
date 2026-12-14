@@ -1,5 +1,5 @@
 import { apiFetch } from "./uiAuth";
-import type { ProjectorChoice } from "./configApi";
+import type { ComponentFile, ComponentSlot, ProjectorChoice } from "./configApi";
 import type { ModelFileInfo } from "./types";
 
 export type JobState = "queued" | "downloading" | "verifying" | "done" | "failed" | "cancelled";
@@ -242,6 +242,11 @@ export interface ModelDraft {
   /** Says when the copied model's projector was left out. */
   projector_note?: string;
   projectors: ProjectorChoice[];
+  /** The server the new model runs, the copied model's. */
+  engine?: string;
+  /** Set when the copied model is an image model: the files it loads and the choices for them. */
+  component_slots?: ComponentSlot[];
+  component_files?: ComponentFile[];
   source?: string;
   block?: string;
   /** Why the draft cannot be saved as it is. */
@@ -262,6 +267,8 @@ export interface AddModelRequest {
   options?: Record<string, string>;
   /** A projector file relative to the models directory, or "" for none; left out, the copied model's. */
   projector?: string;
+  /** An image model's files by role, relative to the models directory; a role left out keeps the copied model's. */
+  components?: Record<string, string>;
 }
 
 async function postModel(path: string, request: AddModelRequest, signal?: AbortSignal): Promise<ModelDraft> {
