@@ -177,7 +177,7 @@ func main() {
 	flagWatchConfig := flag.Bool("watch-config", false, "reload config on file change")
 	flagEditConfig := flag.Bool("edit-config", false, "let the API and web UI change the config files")
 	flagModelsDir := flag.String("models-dir", "", "directory the API and web UI may download model files into, and delete them from")
-	flagEnginesDir := flag.String("engines-dir", "", "directory the API and web UI may install llama.cpp builds into, and delete them from")
+	flagEnginesDir := flag.String("engines-dir", "", "directory the API and web UI may install inference servers into (llama.cpp, stable-diffusion.cpp and audio.cpp), and delete them from")
 	flagValidate := flag.Bool("validate", false, "validate the config file and exit (without starting the server)")
 	flag.Parse()
 
@@ -349,18 +349,18 @@ func main() {
 		proxyLog.Infof("model downloads go to %s", downloads.Dir())
 	}
 
-	var engineInstalls *engines.Manager
+	var engineInstalls *engines.Set
 	if *flagEnginesDir != "" {
-		engineInstalls, err = engines.New(*flagEnginesDir, engines.NewReleases())
+		engineInstalls, err = engines.NewSet(*flagEnginesDir)
 		if err != nil {
 			slog.Error("invalid -engines-dir", "error", err)
 			initialStore.Close()
 			os.Exit(1)
 		}
-		engineInstalls.Logf = proxyLog.Infof
+		engineInstalls.SetLogf(proxyLog.Infof)
 		defer engineInstalls.Close()
 		initialSrv.SetEngines(engineInstalls)
-		proxyLog.Infof("llama.cpp builds go to %s", engineInstalls.Dir())
+		proxyLog.Infof("inference servers are installed in %s", engineInstalls.Dir())
 	}
 
 	var configEditor *configedit.Editor

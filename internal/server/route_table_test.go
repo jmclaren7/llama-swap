@@ -28,12 +28,12 @@ func TestServer_RouteAccess(t *testing.T) {
 		operator  = "operator"
 	)
 	want := map[string]string{
-		"GET /api/engines":                        operator,
-		"GET /api/engines/releases":               operator,
-		"POST /api/engines":                       operator,
-		"DELETE /api/engines/job":                 operator,
-		"POST /api/engines/{variant}/{build}/use": operator,
-		"DELETE /api/engines/{variant}/{build}":   operator,
+		"GET /api/engines":                                  operator,
+		"GET /api/engines/{project}/releases":               operator,
+		"POST /api/engines/{project}":                       operator,
+		"DELETE /api/engines/{project}/job":                 operator,
+		"POST /api/engines/{project}/{variant}/{build}/use": operator,
+		"DELETE /api/engines/{project}/{variant}/{build}":   operator,
 
 		"GET /v1/models": inference,
 		"GET /models":    inference,
