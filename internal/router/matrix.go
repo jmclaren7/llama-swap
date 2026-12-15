@@ -16,7 +16,7 @@ type Matrix struct {
 	*baseRouter
 }
 
-func NewMatrix(conf config.Config, logs *logmon.Group) (*Matrix, error) {
+func NewMatrix(conf config.Config, logs *logmon.Group, opts ...Option) (*Matrix, error) {
 	mtx := conf.Routing.Router.Settings.Matrix
 	if mtx == nil {
 		return nil, fmt.Errorf("matrix router requires a matrix configuration")
@@ -48,13 +48,12 @@ func NewMatrix(conf config.Config, logs *logmon.Group) (*Matrix, error) {
 	if err != nil {
 		return nil, fmt.Errorf("creating base router: %w", err)
 	}
+	base.apply(opts)
 
 	for mid, modelCfg := range conf.Models {
-		procLog := logmon.NewWriter(logs.UpstreamLogs)
-		p, err := process.New(base.procCtx, mid, modelCfg, procLog, logs.ProxyLogs)
+		p, err := base.newProcess(mid, modelCfg, logs)
 		if err != nil {
-			base.shutdownFn()
-			base.procCancel()
+			base.abandon()
 			return nil, fmt.Errorf("creating process for %q: %w", mid, err)
 		}
 		processes[mid] = p

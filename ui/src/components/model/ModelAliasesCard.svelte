@@ -159,7 +159,7 @@
             </Button>
             <Button variant="ghost" size="sm" onclick={reset} disabled={saving}>Discard</Button>
             <span class="text-muted-foreground text-xs">
-              Saving reloads the configuration, which unloads every running model.
+              Saving reloads the configuration. Loaded models keep running.
             </span>
           </div>
         {/if}

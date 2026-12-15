@@ -115,6 +115,34 @@ export interface ModelChange {
   before: string;
   after: string;
   changed: boolean;
+  /** For a dry run: the loaded models saving would stop. null when the server cannot tell. */
+  stops?: string[] | null;
+}
+
+const stopsThisModel = "The model is loaded. Saving stops it, and it starts with the new settings on its next request.";
+
+/**
+ * What saving a change does to loaded models, from its dry run. A reload
+ * keeps every model whose own settings stay the same, so a new name or
+ * description stops nothing. "" when there is nothing to say.
+ */
+export function stopNote(id: string, loaded: boolean, stops: string[] | null | undefined): string {
+  if (stops == null) return loaded ? stopsThisModel : "";
+  const notes: string[] = [];
+  if (stops.includes(id)) notes.push(stopsThisModel);
+  else if (loaded) notes.push("The model stays loaded: this change does not need a restart.");
+  const others = stops.filter((s) => s !== id);
+  if (others.length > 0) notes.push(`Saving also stops ${others.join(", ")}.`);
+  return notes.join(" ");
+}
+
+/** The line shown after a save, given the dry run that preceded it. */
+export function savedNote(source: string, id: string, loaded: boolean, stops: string[] | null | undefined): string {
+  let after: string;
+  if (!loaded) after = "It applies the next time the model is loaded.";
+  else if (stops == null || stops.includes(id)) after = "The model is stopped, and starts with the new settings on its next request.";
+  else after = "The model kept running.";
+  return `Saved to ${source}. ${after}`;
 }
 
 let catalog: Promise<ModelOption[]> | undefined;

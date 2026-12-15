@@ -280,7 +280,9 @@ type BuildInfo struct {
 //
 // pause is shared across reloads too, so a reload keeps inference paused; nil
 // starts a fresh, unpaused state.
-func New(cfg config.Config, logs *logmon.Group, perfCtl *perf.Controller, st store.Store, build BuildInfo, hardware *hw.HardwareSnapshot, refs *docagent.Docs, code *sourcecode.Provider, pause *PauseState) (*Server, error) {
+//
+// opts are for the local router; see router.WithHandover.
+func New(cfg config.Config, logs *logmon.Group, perfCtl *perf.Controller, st store.Store, build BuildInfo, hardware *hw.HardwareSnapshot, refs *docagent.Docs, code *sourcecode.Provider, pause *PauseState, opts ...router.Option) (*Server, error) {
 	authHooks, err := auth.NewHooks(cfg.EffectiveAuth(), logs.ProxyLogs)
 	if err != nil {
 		return nil, fmt.Errorf("building auth hooks: %w", err)
@@ -290,17 +292,17 @@ func New(cfg config.Config, logs *logmon.Group, perfCtl *perf.Controller, st sto
 
 	switch cfg.Routing.Router.Use {
 	case "capacity":
-		local, err = router.NewCapacity(cfg, logs)
+		local, err = router.NewCapacity(cfg, logs, opts...)
 		if err != nil {
 			return nil, fmt.Errorf("creating capacity router: %w", err)
 		}
 	case "matrix":
-		local, err = router.NewMatrix(cfg, logs)
+		local, err = router.NewMatrix(cfg, logs, opts...)
 		if err != nil {
 			return nil, fmt.Errorf("creating matrix router: %w", err)
 		}
 	default: // "group"
-		local, err = router.NewGroup(cfg, logs)
+		local, err = router.NewGroup(cfg, logs, opts...)
 		if err != nil {
 			return nil, fmt.Errorf("creating group router: %w", err)
 		}

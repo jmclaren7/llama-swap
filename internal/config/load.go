@@ -14,6 +14,11 @@ import (
 // LoadConfigFromReader expands macros, applies defaults, and validates the
 // configuration, normalizing legacy and selected router settings.
 func LoadConfigFromReader(r io.Reader) (Config, error) {
+	return loadConfigFromReader(r, nil)
+}
+
+// loadConfigFromReader takes the ports plan of LoadConfigSourcesKeepingPorts.
+func loadConfigFromReader(r io.Reader, ports *portRecord) (Config, error) {
 	data, err := io.ReadAll(r)
 	if err != nil {
 		return Config{}, err
@@ -27,7 +32,7 @@ func LoadConfigFromReader(r io.Reader) (Config, error) {
 		return Config{}, err
 	}
 
-	raw, macroConfig, err := resolveConfigMacros(yamlStr)
+	raw, macroConfig, err := resolveConfigMacros(yamlStr, ports)
 	if err != nil {
 		return Config{}, err
 	}
@@ -58,6 +63,7 @@ func LoadConfigFromReader(r io.Reader) (Config, error) {
 		return Config{}, err
 	}
 	config.Macros = macroConfig.Macros
+	config.ports = macroConfig.ports
 	for modelID, modelConfig := range config.Models {
 		modelConfig.Macros = macroConfig.Models[modelID].Macros
 		config.Models[modelID] = modelConfig

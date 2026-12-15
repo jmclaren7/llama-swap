@@ -4,7 +4,7 @@ summary: Turn on -edit-config to add, remove and move model aliases without open
 category: guides
 tags: [aliases, edit-config, web-ui, api, reload]
 config_keys: [models.*.aliases]
-updated: 2026-12-10
+updated: 2026-12-14
 ---
 
 # Editing aliases from the web UI and API
@@ -40,8 +40,9 @@ take it from that model in the same write.
 
 ## What a save does
 
-- **It reloads the configuration, which unloads every running model.** This is
-  the same reload a hand edit triggers.
+- **It reloads the configuration, and loaded models keep running.** Aliases
+  are not part of how a model is started. This is the same reload a hand edit
+  triggers.
 - Only the lines of the alias list change. Comments, blank lines and the rest
   of the file stay as written.
 - The edited config is loaded in full before it is written. A change that
