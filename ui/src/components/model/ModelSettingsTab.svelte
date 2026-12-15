@@ -22,6 +22,8 @@
     projectorBase,
     takesProjector,
     removeModel,
+    savedNote,
+    stopNote,
     updateModel,
     type ModelChange,
     type ModelOption,
@@ -66,6 +68,10 @@
 
   let removing = $state<"" | "confirm" | "busy">("");
   let removeProblem = $state("");
+  // From the dry run of a removal: whether it would stop the loaded model.
+  let removeStops = $state(false);
+
+  let loaded = $derived(model.state !== "stopped");
 
   // Adding the same file again needs its path inside the models directory.
   let modelsDir = $state("");
@@ -195,11 +201,10 @@
   async function save() {
     if (!canSave) return;
     saving = true;
+    const stops = preview?.stops;
     try {
       const got = await updateModel(model.id, changes(), false);
-      saved = got.changed
-        ? `Saved to ${got.source}. ${model.state === "stopped" ? "It applies the next time the model is loaded." : "The model is reloaded with the new settings."}`
-        : "Nothing to change.";
+      saved = got.changed ? savedNote(got.source, model.id, loaded, stops) : "Nothing to change.";
       // The config is reloaded a moment after it is written, and the model
       // list with it. The form starts over from what comes back.
       await new Promise((resolve) => setTimeout(resolve, 1500));
@@ -219,7 +224,8 @@
   async function askRemove() {
     removeProblem = "";
     try {
-      await removeModel(model.id, true);
+      const got = await removeModel(model.id, true);
+      removeStops = got.stops == null ? loaded : got.stops.includes(model.id);
       removing = "confirm";
     } catch (cause) {
       removeProblem = cause instanceof Error ? cause.message : String(cause);
@@ -381,8 +387,9 @@
           <pre
             class="bg-background mt-1 overflow-x-auto rounded-md border p-3 font-mono text-xs {pending ? 'opacity-60' : ''}"
             aria-label="The block as it will be written">{preview.after}</pre>
-          {#if model.state !== "stopped"}
-            <p class="text-muted-foreground mt-2 text-xs">The model is loaded. Saving stops it, and it starts with the new settings on its next request.</p>
+          {@const note = stopNote(model.id, loaded, preview.stops)}
+          {#if note}
+            <p class="text-muted-foreground mt-2 text-xs">{note}</p>
           {/if}
         {:else if dirty && !pending && !problem && !fieldProblem}
           <p class="text-muted-foreground mt-3 text-xs">That is what the config already says.</p>
@@ -463,7 +470,9 @@
         {#if removing === ""}
           <Button variant="outline" size="sm" onclick={askRemove}>Remove model…</Button>
         {:else}
-          <span class="text-sm">Remove <code class="font-mono">{model.id}</code> from the config?</span>
+          <span class="text-sm"
+            >Remove <code class="font-mono">{model.id}</code> from the config?{removeStops ? " It is loaded, and stops." : ""}</span
+          >
           <Button variant="destructive" size="sm" disabled={removing === "busy"} onclick={remove}>
             {removing === "busy" ? "Removing…" : "Remove"}
           </Button>

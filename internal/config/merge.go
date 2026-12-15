@@ -39,6 +39,11 @@ func LoadConfigSources(configPath, configDir string) (Config, error) {
 // files replaced by replace, keyed by the paths SourceFiles returns. It lets
 // a config edit be validated through the whole pipeline before it is written.
 func LoadConfigSourcesWith(configPath, configDir string, replace map[string][]byte) (Config, error) {
+	return loadConfigSources(configPath, configDir, replace, nil)
+}
+
+// loadConfigSources takes the ports plan of LoadConfigSourcesKeepingPorts.
+func loadConfigSources(configPath, configDir string, replace map[string][]byte, ports *portRecord) (Config, error) {
 	sourcePaths, err := SourceFiles(configPath, configDir)
 	if err != nil {
 		return Config{}, err
@@ -70,14 +75,14 @@ func LoadConfigSourcesWith(configPath, configDir string, replace map[string][]by
 	if merged == nil {
 		// All sources were empty; run the pipeline on empty input so defaults
 		// and validation still apply (e.g. startPort, performance defaults).
-		return LoadConfigFromReader(strings.NewReader(""))
+		return loadConfigFromReader(strings.NewReader(""), ports)
 	}
 
 	out, err := yaml.Marshal(merged)
 	if err != nil {
 		return Config{}, fmt.Errorf("failed to marshal merged config: %w", err)
 	}
-	return LoadConfigFromReader(strings.NewReader(string(out)))
+	return loadConfigFromReader(strings.NewReader(string(out)), ports)
 }
 
 // SourceFiles lists the files LoadConfigSources reads, in merge order: the

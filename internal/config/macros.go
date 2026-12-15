@@ -41,6 +41,7 @@ type configMacroConfig struct {
 			} `yaml:"settings"`
 		} `yaml:"router"`
 	} `yaml:"routing"`
+	ports *portRecord
 }
 
 // validateMacro validates macro name and value constraints
@@ -77,7 +78,7 @@ func validateMacro(name string, value any) error {
 // resolveConfigMacros expands all non-environment macros before the typed
 // configuration is decoded. Decoding into untyped values first materializes
 // YAML aliases and preserves scalar macro values.
-func resolveConfigMacros(yamlStr string) (map[string]any, configMacroConfig, error) {
+func resolveConfigMacros(yamlStr string, ports *portRecord) (map[string]any, configMacroConfig, error) {
 	// Environment macros have already been expanded by LoadConfigFromReader.
 	// From here the flow is:
 	//
@@ -170,7 +171,7 @@ func resolveConfigMacros(yamlStr string) (map[string]any, configMacroConfig, err
 	}
 	sort.Strings(modelIDs)
 
-	nextPort := startPort
+	allocator := newPortAllocator(startPort, ports)
 	for _, modelID := range modelIDs {
 		model, ok := models[modelID].(map[string]any)
 		if !ok {
@@ -204,13 +205,12 @@ func resolveConfigMacros(yamlStr string) (map[string]any, configMacroConfig, err
 			declared.portlessCmd, declared.portlessProxy = cmd, proxy
 			declarations.Models[modelID] = declared
 
-			portMacro := MacroList{{Name: "PORT", Value: nextPort}}
+			portMacro := MacroList{{Name: "PORT", Value: allocator.take(modelID)}}
 			resolved = substituteMacroList(model, portMacro)
 			model = resolved.(map[string]any)
 			if err := substituteSetParamsByIDKeys(model, portMacro); err != nil {
 				return nil, configMacroConfig{}, fmt.Errorf("model %s filters.setParamsByID: %w", modelID, err)
 			}
-			nextPort++
 		}
 
 		if err := validateSetParamsByIDKeys(model, modelID); err != nil {
@@ -226,6 +226,7 @@ func resolveConfigMacros(yamlStr string) (map[string]any, configMacroConfig, err
 	if err := validateConfigMacroUses(raw); err != nil {
 		return nil, configMacroConfig{}, err
 	}
+	declarations.ports = allocator.result()
 	return raw, declarations, nil
 }
 

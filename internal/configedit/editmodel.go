@@ -74,6 +74,18 @@ type Changed struct {
 	After  string `json:"after"`
 	// Changed is false when the request asked for what is already there.
 	Changed bool `json:"changed"`
+
+	// data is the whole of Source as the change writes it.
+	data []byte
+}
+
+// Replacing is the source files with the change in them, for
+// config.LoadConfigSourcesWith. It is empty when nothing changes.
+func (c Changed) Replacing() map[string][]byte {
+	if c.data == nil {
+		return nil
+	}
+	return map[string][]byte{c.Source: c.data}
 }
 
 func (b *block) text() string {
@@ -304,6 +316,7 @@ func (e *Editor) UpdateModel(u Update, write bool) (Changed, error) {
 		return Changed{}, fmt.Errorf("%w: %v", ErrUnsupported, err)
 	}
 
+	out.data = data
 	if !write {
 		return out, nil
 	}
@@ -358,6 +371,7 @@ func (e *Editor) RemoveModel(id string, write bool) (Changed, error) {
 		return Changed{}, err
 	}
 
+	out.data = data
 	if !write {
 		return out, nil
 	}
