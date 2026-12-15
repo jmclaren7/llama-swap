@@ -31,6 +31,7 @@ import (
 	"github.com/mostlygeek/llama-swap/internal/perf"
 	"github.com/mostlygeek/llama-swap/internal/perf/monitor"
 	"github.com/mostlygeek/llama-swap/internal/process"
+	"github.com/mostlygeek/llama-swap/internal/router"
 	"github.com/mostlygeek/llama-swap/internal/server"
 	"github.com/mostlygeek/llama-swap/internal/store/sqlite"
 	"github.com/mostlygeek/llama-swap/internal/swaputil"
@@ -215,7 +216,9 @@ func main() {
 		}
 	}
 
-	cfg, err := config.LoadConfigSources(*flagConfig, *flagConfigDir)
+	// Loaded this way, the config remembers the port each model got, so a
+	// reload can leave the models that keep their settings running.
+	cfg, err := config.LoadConfigSourcesKeepingPorts(*flagConfig, *flagConfigDir, nil, config.Config{})
 	if err != nil {
 		slog.Error("failed to load config", "config", *flagConfig, "config-dir", *flagConfigDir, "error", err)
 		os.Exit(1)
@@ -436,7 +439,11 @@ func main() {
 
 		proxyLog.Info("reloading configuration")
 
-		newCfg, err := config.LoadConfigSources(*flagConfig, *flagConfigDir)
+		activeMu.RLock()
+		current := activeSrv
+		activeMu.RUnlock()
+
+		newCfg, err := config.LoadConfigSourcesKeepingPorts(*flagConfig, *flagConfigDir, nil, current.Config())
 		if err != nil {
 			proxyLog.Warnf("failed to reload config: %v", err)
 			return
@@ -463,7 +470,10 @@ func main() {
 			}
 		}
 
-		newSrv, err := server.New(newCfg, logs, perfMon, newStore, buildInfo, hardwareSnapshot, referenceDocs, sourceCode, pauseState)
+		// Models whose settings did not change move to the new server and
+		// keep running. The rest stop when the old server shuts down.
+		handover := current.HandoverTo(newCfg)
+		newSrv, err := server.New(newCfg, logs, perfMon, newStore, buildInfo, hardwareSnapshot, referenceDocs, sourceCode, pauseState, router.WithHandover(handover))
 		if err != nil {
 			proxyLog.Warnf("failed to build new server during reload: %v", err)
 			if storeChanged {
@@ -488,6 +498,11 @@ func main() {
 			// reconnect to a restarted server. tailcat.allow is enforced by
 			// newSrv per request; only the debug logger needs updating here.
 			currentTailcat.SetLogger(tailcatLogger(newCfg))
+		}
+
+		handover.Commit()
+		if stops := handover.Stops(); len(stops) > 0 {
+			proxyLog.Infof("reload stops %s: changed or removed", strings.Join(stops, ", "))
 		}
 
 		activeMu.Lock()

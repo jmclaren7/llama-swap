@@ -179,7 +179,7 @@ func (s *Server) handleAPIUpdateModelConfig(w http.ResponseWriter, r *http.Reque
 	if write && changed.Changed {
 		s.logs.ProxyLogs.Infof("config: changed model %s in %s", id, changed.Source)
 	}
-	writeJSON(w, changed)
+	s.writeModelChange(w, editor, changed, write)
 }
 
 func (s *Server) handleAPIRemoveModelConfig(w http.ResponseWriter, r *http.Request) {
@@ -196,5 +196,5 @@ func (s *Server) handleAPIRemoveModelConfig(w http.ResponseWriter, r *http.Reque
 	if write {
 		s.logs.ProxyLogs.Infof("config: removed model %s from %s", id, changed.Source)
 	}
-	writeJSON(w, changed)
+	s.writeModelChange(w, editor, changed, write)
 }

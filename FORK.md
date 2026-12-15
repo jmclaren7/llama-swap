@@ -174,6 +174,46 @@ routine. This one is a candidate to send upstream.
 
 Files: `internal/capcompat/service.go`, `internal/capcompat/service_test.go`.
 
+### A config reload keeps the models it does not change
+
+A reload used to build a new server and stop every model with the old one.
+Now the old local router offers the new one each process whose settings stay
+the same (`router.Handover`), and the new router takes it over instead of
+making a new process. Labels, aliases, capacities, filters and groups are read
+from the new config and do not count; a field added to `ModelConfig` later
+counts until it is put on that list. Each process has a context of its own
+instead of the router's, so shutting down the old router leaves the ones it
+handed on alone.
+
+So that a kept model also keeps its `${PORT}`, the reload loads the config
+with `config.LoadConfigSourcesKeepingPorts`: a model keeps the port it had,
+and a new one gets one that is free. Otherwise adding a model would move every
+model sorted after it. At startup the ports are upstream's. The other loaders
+are unchanged and record no ports.
+
+A dry run of `PUT` or `DELETE /api/config/models/{model...}` answers with
+`stops`, the loaded models the save would stop, and the Settings tab shows it.
+
+Rationale: with the config edited from the web UI, every save unloaded large
+models that then took minutes to load again.
+
+Files: `internal/router/handover.go`, `internal/router/handover_test.go`,
+`internal/router/base.go`, `internal/router/group.go`,
+`internal/router/capacity.go`, `internal/router/matrix.go`,
+`internal/config/ports.go`, `internal/config/ports_test.go`,
+`internal/config/config.go`, `internal/config/load.go`,
+`internal/config/macros.go`, `internal/config/merge.go`,
+`internal/server/reload.go`, `internal/server/reload_test.go`,
+`internal/server/server.go`, `internal/server/editmodel.go`,
+`internal/configedit/editmodel.go`, `llama-swap.go`,
+`ui/src/lib/configApi.ts`, `ui/src/lib/configApi.test.ts`,
+`ui/src/components/model/ModelSettingsTab.svelte`,
+`ui/src/components/model/ModelAliasesCard.svelte`,
+`docs/kb/guides/configuration/configuration-overview.md`,
+`docs/kb/guides/configuration/macros.md`,
+`docs/kb/guides/configuration/editing-models.md`,
+`docs/kb/guides/configuration/editing-aliases.md`, `docs/config.example.yaml`.
+
 ### Hardware page: memory of AMD APUs
 
 An AMD APU was reported with only the memory reserved for it at boot, as

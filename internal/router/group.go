@@ -12,7 +12,7 @@ type Group struct {
 	*baseRouter
 }
 
-func NewGroup(conf config.Config, logs *logmon.Group) (*Group, error) {
+func NewGroup(conf config.Config, logs *logmon.Group, opts ...Option) (*Group, error) {
 	modelToGroup := make(map[string]string)
 	for gid, gcfg := range conf.Routing.Router.Settings.Groups {
 		for _, mid := range gcfg.Members {
@@ -33,19 +33,17 @@ func NewGroup(conf config.Config, logs *logmon.Group) (*Group, error) {
 	if err != nil {
 		return nil, fmt.Errorf("creating base router: %w", err)
 	}
+	base.apply(opts)
 
 	for mid := range modelToGroup {
 		modelCfg, _, ok := conf.FindConfig(mid)
 		if !ok {
-			base.shutdownFn()
-			base.procCancel()
+			base.abandon()
 			return nil, fmt.Errorf("no model config for %q", mid)
 		}
-		procLog := logmon.NewWriter(logs.UpstreamLogs)
-		p, err := process.New(base.procCtx, mid, modelCfg, procLog, logs.ProxyLogs)
+		p, err := base.newProcess(mid, modelCfg, logs)
 		if err != nil {
-			base.shutdownFn()
-			base.procCancel()
+			base.abandon()
 			return nil, fmt.Errorf("creating process for %q: %w", mid, err)
 		}
 		processes[mid] = p
