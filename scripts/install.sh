@@ -191,7 +191,7 @@ Group=llama-swap
 # set this to match your environment
 #   --edit-config  lets the web UI change the config file
 #   --models-dir   lets the web UI download model files there, and delete them
-#   --engines-dir  lets the web UI install llama.cpp there (newer releases)
+#   --engines-dir  lets the web UI install inference servers there (newer releases)
 ExecStart=/usr/local/bin/llama-swap --config $DATA_DIR/config.yaml --watch-config --edit-config --models-dir $DATA_DIR/models$ENGINES_FLAG --listen ${LLAMA_SWAP_DEFAULT_ADDRESS}
 
 Restart=on-failure

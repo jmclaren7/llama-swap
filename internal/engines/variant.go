@@ -1,6 +1,7 @@
 package engines
 
 import (
+	"cmp"
 	"fmt"
 	"regexp"
 	"slices"
@@ -9,7 +10,7 @@ import (
 	"github.com/mostlygeek/llama-swap/internal/hw"
 )
 
-// Variant is a llama.cpp build for one kind of hardware.
+// Variant is a build for one kind of hardware.
 type Variant struct {
 	// Key names the variant, also in the path of an installed build, so it
 	// leaves out versions that change: cuda13, not cuda-13.5.
@@ -52,10 +53,11 @@ func rank(key string) int {
 
 var assetPattern = regexp.MustCompile(`^llama-b[0-9]+-bin-(ubuntu|macos)-(?:(vulkan|rocm-[0-9.]+|cuda-([0-9]+)[0-9.]*)-)?(x64|arm64)\.tar\.gz$`)
 
-// variantsOf returns what a release has for a platform, in display order. An
-// asset without a checksum is left out: there would be nothing to check the
-// download against.
-func variantsOf(release Release, goos, goarch string) []Variant {
+// llamaVariants returns what a llama.cpp release has for a platform, in
+// display order. An asset without a checksum is left out: there would be
+// nothing to check the download against. The other projects' are in
+// projects.go.
+func llamaVariants(release Release, goos, goarch string) []Variant {
 	system := map[string]string{"linux": "ubuntu", "darwin": "macos"}[goos]
 	arch := map[string]string{"amd64": "x64", "arm64": "arm64"}[goarch]
 	var out []Variant
@@ -85,6 +87,10 @@ func variantsOf(release Release, goos, goarch string) []Variant {
 		}
 		out = append(out, v)
 	}
+	return sortVariants(out)
+}
+
+func sortVariants(out []Variant) []Variant {
 	slices.SortStableFunc(out, func(a, b Variant) int { return rank(a.Key) - rank(b.Key) })
 	return out
 }
@@ -142,4 +148,33 @@ func Fit(key string, accelerators []hw.Accelerator) (fit, note string) {
 		return FitBest, "Runs on any machine."
 	}
 	return FitWorks, fmt.Sprintf("Nothing is known about %s.", key)
+}
+
+// compareBuilds orders builds by the numbers in their names, so that b9999
+// comes before b12977 and v0.9.8 before v0.9.10.
+func compareBuilds(a, b string) int {
+	for a != "" && b != "" {
+		da, db := digitsAt(a), digitsAt(b)
+		if da > 0 && db > 0 {
+			na, nb := strings.TrimLeft(a[:da], "0"), strings.TrimLeft(b[:db], "0")
+			if c := cmp.Or(cmp.Compare(len(na), len(nb)), strings.Compare(na, nb)); c != 0 {
+				return c
+			}
+			a, b = a[da:], b[db:]
+			continue
+		}
+		if a[0] != b[0] {
+			return cmp.Compare(a[0], b[0])
+		}
+		a, b = a[1:], b[1:]
+	}
+	return cmp.Compare(len(a), len(b))
+}
+
+func digitsAt(s string) int {
+	n := 0
+	for n < len(s) && s[n] >= '0' && s[n] <= '9' {
+		n++
+	}
+	return n
 }

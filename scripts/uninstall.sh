@@ -64,7 +64,7 @@ fi
 
 if [ -d /usr/share/llama-swap/engines ] && [ -n "$($SUDO ls -A /usr/share/llama-swap/engines)" ]; then
     size="$($SUDO du -sh /usr/share/llama-swap/engines | cut -f1)"
-    if confirm "Delete the llama.cpp builds llama-swap installed (/usr/share/llama-swap/engines, $size)?"; then
+    if confirm "Delete the inference servers llama-swap installed (/usr/share/llama-swap/engines, $size)?"; then
         $SUDO rm -r /usr/share/llama-swap/engines
     fi
 fi

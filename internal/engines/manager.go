@@ -1,7 +1,6 @@
 package engines
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -20,14 +19,11 @@ import (
 )
 
 const (
-	// project is the directory builds of llama.cpp are in.
-	project = "llama.cpp"
 	// currentName links to the build in use, so that a model's cmd names a
 	// path that stays the same when the build changes.
 	currentName = "current"
 	infoName    = ".llama-swap.json"
 	tempPrefix  = ".tmp-"
-	serverName  = "llama-server"
 	// spaceReserve is left free on the disk on top of the build itself.
 	spaceReserve = 1 << 30
 )
@@ -75,13 +71,13 @@ type Build struct {
 type Installed struct {
 	Variant string `json:"variant"`
 	Label   string `json:"label"`
-	// Server is the llama-server a model's cmd names. It runs the current
-	// build.
+	// Server is the program a model's cmd names, such as llama-server. It
+	// runs the current build.
 	Server string  `json:"server"`
 	Builds []Build `json:"builds"`
 }
 
-// Manager installs llama.cpp builds under one directory:
+// Manager installs the builds of one project under one directory:
 //
 //	<dir>/llama.cpp/<variant>/<build>/llama-server
 //	<dir>/llama.cpp/<variant>/current -> <build>
@@ -89,12 +85,13 @@ type Manager struct {
 	Logf func(format string, args ...any)
 
 	dir      string
+	project  *Project
 	releases *Releases
 	goos     string
 	goarch   string
 	free     func(dir string) (uint64, bool)
-	// try runs an unpacked llama-server and returns the GPUs it can use.
-	try func(ctx context.Context, server string) ([]string, error)
+	// try runs an unpacked server and returns the GPUs it can use.
+	try func(ctx context.Context, server string, devices func(string) []string) ([]string, error)
 
 	mu     sync.Mutex
 	job    *Job
@@ -102,8 +99,9 @@ type Manager struct {
 	wg     sync.WaitGroup
 }
 
-// New uses dir, which has to exist. What an install left behind when
-// llama-swap was stopped is cleared away.
+// New installs the project releases reads from under dir, which has to
+// exist. What an install left behind when llama-swap was stopped is cleared
+// away.
 func New(dir string, releases *Releases) (*Manager, error) {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
@@ -116,15 +114,22 @@ func New(dir string, releases *Releases) (*Manager, error) {
 	if !info.IsDir() {
 		return nil, fmt.Errorf("engines directory %s is not a directory", abs)
 	}
-	leftovers, _ := filepath.Glob(filepath.Join(abs, project, tempPrefix+"*"))
+	project := LlamaCpp
+	if releases != nil {
+		project = releases.project()
+	}
+	leftovers, _ := filepath.Glob(filepath.Join(abs, project.Key, tempPrefix+"*"))
 	for _, path := range leftovers {
 		_ = os.RemoveAll(path)
 	}
 	return &Manager{
-		dir: abs, releases: releases, goos: runtime.GOOS, goarch: runtime.GOARCH,
+		dir: abs, project: project, releases: releases, goos: runtime.GOOS, goarch: runtime.GOARCH,
 		free: modeldl.DiskFree, try: tryServer,
 	}, nil
 }
+
+// Project is what the manager installs.
+func (m *Manager) Project() *Project { return m.project }
 
 // Dir is the directory builds are installed under.
 func (m *Manager) Dir() string { return m.dir }
@@ -137,10 +142,10 @@ func (m *Manager) Platform() string { return m.goos + "/" + m.goarch }
 
 // Supported says why nothing can be installed on this system, or "".
 func (m *Manager) Supported() string {
-	if (m.goos == "linux" || m.goos == "darwin") && (m.goarch == "amd64" || m.goarch == "arm64") {
+	if m.project.Supports(m.goos, m.goarch) {
 		return ""
 	}
-	return fmt.Sprintf("llama-swap cannot install llama.cpp on %s. Get it from https://github.com/ggml-org/llama.cpp/releases", m.Platform())
+	return fmt.Sprintf("llama-swap cannot install %s on %s. Get it from https://github.com/%s/releases", m.project.Key, m.Platform(), m.project.Repo)
 }
 
 // Close stops a running install and waits for it to clean up.
@@ -165,34 +170,35 @@ func (m *Manager) offer(release Release, err error) (Offer, error) {
 	if err != nil {
 		return Offer{}, err
 	}
-	return Offer{Release: release, Variants: variantsOf(release, m.goos, m.goarch)}, nil
+	return Offer{Release: release, Variants: m.project.variants(release, m.goos, m.goarch)}, nil
 }
 
-// Stable is the build of llama.cpp's latest version release.
+// Stable is the build to take: for llama.cpp, that of its latest version
+// release.
 func (m *Manager) Stable(ctx context.Context) (Offer, error) { return m.offer(m.releases.Stable(ctx)) }
 
-// Newest is llama.cpp's latest build.
+// Newest is the project's latest build.
 func (m *Manager) Newest(ctx context.Context) (Offer, error) { return m.offer(m.releases.Newest(ctx)) }
 
 // variantDir is safe to build a path from only after the key was found among
 // a release's variants or the installed ones.
-func (m *Manager) variantDir(key string) string { return filepath.Join(m.dir, project, key) }
+func (m *Manager) variantDir(key string) string { return filepath.Join(m.dir, m.project.Key, key) }
 
 // List returns what is installed, the variant to prefer first and the
 // newest build of each first.
 func (m *Manager) List() []Installed {
 	out := []Installed{}
-	entries, _ := os.ReadDir(filepath.Join(m.dir, project))
+	entries, _ := os.ReadDir(filepath.Join(m.dir, m.project.Key))
 	for _, e := range entries {
 		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
 			continue
 		}
 		dir := m.variantDir(e.Name())
-		v := Installed{Variant: e.Name(), Label: Label(e.Name()), Server: filepath.Join(dir, currentName, serverName), Builds: []Build{}}
+		v := Installed{Variant: e.Name(), Label: Label(e.Name()), Server: filepath.Join(dir, currentName, m.project.Server), Builds: []Build{}}
 		current, _ := os.Readlink(filepath.Join(dir, currentName))
 		builds, _ := os.ReadDir(dir)
 		for _, b := range builds {
-			if !b.IsDir() || !buildPattern.MatchString(b.Name()) {
+			if !b.IsDir() || !m.project.build.MatchString(b.Name()) {
 				continue
 			}
 			build := Build{Build: b.Name(), Current: b.Name() == current}
@@ -207,16 +213,14 @@ func (m *Manager) List() []Installed {
 		if len(v.Builds) == 0 {
 			continue
 		}
-		slices.SortFunc(v.Builds, func(a, b Build) int {
-			return cmp.Or(cmp.Compare(len(b.Build), len(a.Build)), strings.Compare(b.Build, a.Build))
-		})
+		slices.SortFunc(v.Builds, func(a, b Build) int { return compareBuilds(b.Build, a.Build) })
 		out = append(out, v)
 	}
 	slices.SortStableFunc(out, func(a, b Installed) int { return rank(a.Variant) - rank(b.Variant) })
 	return out
 }
 
-// Servers returns the llama-server of each variant that has a current build.
+// Servers returns the server of each variant that has a current build.
 func (m *Manager) Servers() []string {
 	var out []string
 	for _, v := range m.List() {
@@ -238,7 +242,7 @@ func (m *Manager) find(variant, build string) (Installed, Build, error) {
 			}
 		}
 	}
-	return Installed{}, Build{}, fmt.Errorf("%w: %s of llama.cpp %s is not installed", ErrNotFound, variant, build)
+	return Installed{}, Build{}, fmt.Errorf("%w: %s of %s %s is not installed", ErrNotFound, variant, m.project.Key, build)
 }
 
 // busy is called with the lock held.
@@ -281,14 +285,14 @@ func (m *Manager) Install(ctx context.Context, variant, build string) (Job, erro
 	if err != nil {
 		return Job{}, err
 	}
-	variants := variantsOf(release, m.goos, m.goarch)
+	variants := m.project.variants(release, m.goos, m.goarch)
 	i := slices.IndexFunc(variants, func(v Variant) bool { return v.Key == variant })
 	if i < 0 {
-		return Job{}, fmt.Errorf("%w: llama.cpp %s has no %q build for %s", ErrNotFound, build, variant, m.Platform())
+		return Job{}, fmt.Errorf("%w: %s %s has no %q build for %s", ErrNotFound, m.project.Key, build, variant, m.Platform())
 	}
 	v := variants[i]
 	if _, _, err := m.find(v.Key, build); err == nil {
-		return Job{}, fmt.Errorf("%w: %s of llama.cpp %s is already installed", ErrConflict, Label(v.Key), build)
+		return Job{}, fmt.Errorf("%w: %s of %s %s is already installed", ErrConflict, Label(v.Key), m.project.Key, build)
 	}
 	// Builds unpack to between two and four times the size of the archive.
 	if free, ok := m.FreeBytes(); ok && free < uint64(5*v.Size()+spaceReserve) {
@@ -313,12 +317,12 @@ func (m *Manager) Install(ctx context.Context, variant, build string) (Job, erro
 		switch {
 		case err == nil:
 			m.job.State = StateDone
-			m.logf("engines: llama.cpp %s (%s) is installed and current", build, v.Key)
+			m.logf("engines: %s %s (%s) is installed and current", m.project.Key, build, v.Key)
 		case errors.Is(err, context.Canceled):
 			m.job.State = StateCancelled
 		default:
 			m.job.State, m.job.Error = StateFailed, err.Error()
-			m.logf("engines: installing llama.cpp %s (%s) failed: %v", build, v.Key, err)
+			m.logf("engines: installing %s %s (%s) failed: %v", m.project.Key, build, v.Key, err)
 		}
 	}()
 	return *m.job, nil
@@ -331,7 +335,7 @@ func (m *Manager) setState(s State) {
 }
 
 func (m *Manager) install(ctx context.Context, v Variant, release Release) error {
-	base := filepath.Join(m.dir, project)
+	base := filepath.Join(m.dir, m.project.Key)
 	if err := os.MkdirAll(base, 0o755); err != nil {
 		return err
 	}
@@ -347,7 +351,7 @@ func (m *Manager) install(ctx context.Context, v Variant, release Release) error
 
 	var archives []string
 	for i, a := range v.Assets {
-		path := filepath.Join(temp, fmt.Sprintf("%d.tar.gz", i))
+		path := filepath.Join(temp, fmt.Sprintf("%d%s", i, archiveExt(a.Name)))
 		progress := func(n int64) {
 			m.mu.Lock()
 			defer m.mu.Unlock()
@@ -364,20 +368,14 @@ func (m *Manager) install(ctx context.Context, v Variant, release Release) error
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		f, err := os.Open(path)
-		if err != nil {
-			return err
-		}
-		err = unpack(f, out)
-		f.Close()
-		if err != nil {
+		if err := unpackFile(path, out, m.project.strip); err != nil {
 			return fmt.Errorf("%s: %w", v.Assets[i].Name, err)
 		}
 		_ = os.Remove(path)
 	}
 
 	m.setState(StateTesting)
-	devices, err := m.try(ctx, filepath.Join(out, serverName))
+	devices, err := m.try(ctx, filepath.Join(out, m.project.Server), m.project.devices)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -431,7 +429,7 @@ func (m *Manager) Use(variant, build string) error {
 	if err := m.link(variant, build); err != nil {
 		return err
 	}
-	m.logf("engines: llama.cpp %s (%s) is current", build, variant)
+	m.logf("engines: %s %s (%s) is current", m.project.Key, build, variant)
 	return nil
 }
 
@@ -460,7 +458,7 @@ func (m *Manager) Remove(variant, build string) error {
 		return err
 	}
 	_ = os.Remove(dir) // only when nothing is left in it
-	m.logf("engines: removed llama.cpp %s (%s)", build, variant)
+	m.logf("engines: removed %s %s (%s)", m.project.Key, build, variant)
 	return nil
 }
 
@@ -469,9 +467,19 @@ func (m *Manager) Remove(variant, build string) error {
 //	Vulkan0: AMD Radeon 8060S Graphics (104448 MiB, 61446 MiB free)
 var devicePattern = regexp.MustCompile(`(?m)^\s+\w+: (.+?)(?: \([0-9]+ MiB.*\))?\s*$`)
 
-// tryServer asks a server which GPUs it can use. It says "(none)" without an
-// error when the libraries of its GPU runtime are missing.
-func tryServer(ctx context.Context, server string) ([]string, error) {
+func llamaDevices(output string) []string {
+	devices := []string{}
+	_, list, _ := strings.Cut(output, "Available devices:")
+	for _, m := range devicePattern.FindAllStringSubmatch(list, -1) {
+		devices = append(devices, m[1])
+	}
+	return devices
+}
+
+// tryServer asks a server which GPUs it can use. The servers say they found
+// none, without an error, when the libraries of their GPU runtime are
+// missing.
+func tryServer(ctx context.Context, server string, devices func(string) []string) ([]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	output, err := exec.CommandContext(ctx, server, "--list-devices").CombinedOutput()
@@ -485,12 +493,7 @@ func tryServer(ctx context.Context, server string) ([]string, error) {
 		}
 		return nil, fmt.Errorf("%w: %s", err, text)
 	}
-	devices := []string{}
-	_, list, _ := strings.Cut(text, "Available devices:")
-	for _, m := range devicePattern.FindAllStringSubmatch(list, -1) {
-		devices = append(devices, m[1])
-	}
-	return devices, nil
+	return devices(text), nil
 }
 
 func missingRuntime(variant string) string {
