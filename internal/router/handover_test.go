@@ -19,6 +19,7 @@ func TestRouter_SameProcess(t *testing.T) {
 	labels.Capacities, labels.EvictCost = map[string]int64{"ram": 10}, 5
 	labels.Metadata = map[string]any{"note": "x"}
 	labels.Filters = config.ModelFilters{StripParams: "temperature"}
+	labels.Capabilities = config.ModelCapConfig{Tools: true, Context: 8192}
 	assert.True(t, sameProcess(base, labels), "labels, aliases and scheduling are read from the new config")
 
 	for name, change := range map[string]func(*config.ModelConfig){
@@ -26,6 +27,9 @@ func TestRouter_SameProcess(t *testing.T) {
 		"env":   func(m *config.ModelConfig) { m.Env = []string{"A=1"} },
 		"proxy": func(m *config.ModelConfig) { m.Proxy = "http://127.0.0.1:9001" },
 		"ttl":   func(m *config.ModelConfig) { m.UnloadAfter = 5 },
+		// discovery runs when the process starts, and only with it on
+		"capabilities.disableAuto": func(m *config.ModelConfig) { m.Capabilities.DisableAuto = true },
+		"useModelName":             func(m *config.ModelConfig) { m.UseModelName = "other" },
 	} {
 		changed := base
 		change(&changed)
@@ -74,6 +78,11 @@ models:
 	h.Commit()
 	assert.True(t, first.handedOff("a"))
 	assert.False(t, first.handedOff("b"))
+	// second keeps h; through it, it must not keep first and every router
+	// before that.
+	assert.Same(t, h, second.carry.from)
+	assert.Nil(t, h.from)
+	assert.Nil(t, h.offers)
 
 	require.NoError(t, first.Shutdown(time.Second))
 	// a's context was not cancelled with the router that made it.
