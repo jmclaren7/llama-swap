@@ -259,6 +259,9 @@ type Config struct {
 	// automatic port assignments
 	StartPort int `yaml:"startPort"`
 
+	// ports is what LoadConfigSourcesKeepingPorts gave each model.
+	ports *portRecord
+
 	// hooks, see: #209
 	Hooks HooksConfig `yaml:"hooks"`
 

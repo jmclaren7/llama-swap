@@ -4,7 +4,7 @@ summary: Start with one small config.yaml, get the Docs agent running, then grow
 category: guides
 tags: [getting-started, configuration, minimal, docs-agent, cmd]
 config_keys: [models.*.cmd, models.*.capabilities]
-updated: 2026-12-12
+updated: 2026-12-14
 ---
 
 # Configuration overview
@@ -84,6 +84,26 @@ rather than at startup:
 ```bash
 llama-swap -config config.yaml -validate
 ```
+
+## Changing the config while it runs
+
+With `-watch-config`, llama-swap reloads the config when the file changes.
+`kill -HUP` reloads it too, and so does a save in the web UI.
+
+A reload leaves a loaded model running when the settings that start it stay
+the same: `cmd`, `cmdStop`, `proxy`, `env`, `checkEndpoint`, `ttl`,
+`unloadTimeout`, `timeouts`, `disableKeepAlives`, `compat` and
+`useModelName`. Changing its name, description, aliases, capacities, filters
+or groups does not stop it. A model whose settings change, or that is gone
+from the config, is stopped, and a changed one starts with its new settings
+on its next request. The log names the models a reload stopped.
+
+A request that was already being answered during the reload goes on. The
+model serving it could be stopped to make room for another before it ends,
+as the new config does not count it.
+
+`${PORT}` stays the same for every model across a reload. A model added in
+the meantime gets a port no other model has.
 
 ## Ask, don't grep
 

@@ -14,6 +14,8 @@ import {
   optionSuggestions,
   projectorBase,
   projectorLabel,
+  savedNote,
+  stopNote,
   takesProjector,
   type ModelOption,
   type ProjectorChoice,
@@ -190,5 +192,31 @@ describe("audio models", () => {
     expect(optionSuggestions(["af_heart", "af_bella"])).toEqual({ "audio-voice-id": ["af_heart", "af_bella"] });
     expect(optionSuggestions([])).toEqual({});
     expect(optionSuggestions(undefined)).toEqual({});
+  });
+});
+
+describe("what a save stops", () => {
+  it("says whether the model itself stops", () => {
+    expect(stopNote("big", true, ["big"])).toContain("Saving stops it");
+    expect(stopNote("big", true, [])).toBe("The model stays loaded: this change does not need a restart.");
+    expect(stopNote("big", false, [])).toBe("");
+  });
+
+  it("names other models a save stops", () => {
+    expect(stopNote("big", false, ["small", "tiny"])).toBe("Saving also stops small, tiny.");
+    expect(stopNote("big", true, ["big", "small"])).toMatch(/Saving stops it.*Saving also stops small\./);
+  });
+
+  it("assumes the worst when the server cannot tell", () => {
+    expect(stopNote("big", true, null)).toContain("Saving stops it");
+    expect(stopNote("big", true, undefined)).toContain("Saving stops it");
+    expect(stopNote("big", false, null)).toBe("");
+  });
+
+  it("reports the save the same way", () => {
+    expect(savedNote("c.yaml", "big", true, [])).toBe("Saved to c.yaml. The model kept running.");
+    expect(savedNote("c.yaml", "big", true, ["big"])).toContain("The model is stopped");
+    expect(savedNote("c.yaml", "big", true, null)).toContain("The model is stopped");
+    expect(savedNote("c.yaml", "big", false, ["big"])).toBe("Saved to c.yaml. It applies the next time the model is loaded.");
   });
 });

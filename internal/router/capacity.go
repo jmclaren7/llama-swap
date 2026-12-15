@@ -15,7 +15,7 @@ type Capacity struct{ *baseRouter }
 
 // NewCapacity validates resource limits and starts a router using the shared
 // process lifecycle and scheduler with capacity-based eviction planning.
-func NewCapacity(conf config.Config, logs *logmon.Group) (*Capacity, error) {
+func NewCapacity(conf config.Config, logs *logmon.Group, opts ...Option) (*Capacity, error) {
 	capacity := conf.Routing.Router.Settings.Capacity
 	if err := config.ValidateCapacity(capacity, conf.Models); err != nil {
 		return nil, err
@@ -26,11 +26,11 @@ func NewCapacity(conf config.Config, logs *logmon.Group) (*Capacity, error) {
 	if err != nil {
 		return nil, fmt.Errorf("creating base router: %w", err)
 	}
+	base.apply(opts)
 	for id, model := range conf.Models {
-		p, err := process.New(base.procCtx, id, model, logmon.NewWriter(logs.UpstreamLogs), logs.ProxyLogs)
+		p, err := base.newProcess(id, model, logs)
 		if err != nil {
-			base.shutdownFn()
-			base.procCancel()
+			base.abandon()
 			return nil, fmt.Errorf("creating process for %q: %w", id, err)
 		}
 		processes[id] = p

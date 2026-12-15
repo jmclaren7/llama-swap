@@ -21,7 +21,7 @@ In the web UI, open a model and go to **Settings**. The form shows the name,
 description, the idle time before unloading (`ttl`), the capacity in each
 pool, the projector, and the options of the model's server. Each edit is
 checked on the server and the block as it would be written is shown before
-**Save** does anything.
+**Save** does anything, with the loaded models the save would stop.
 
 ## What can be set
 
@@ -208,7 +208,8 @@ file relative to the models directory, and `""` takes the projector out.
 `GET` answers with the projector the `cmd` loads and, under `projectors`,
 the files that can be chosen and how each fits. `?dry_run=true`
 runs every check and writes nothing; the answer holds the block before and
-after.
+after, and under `stops` the loaded models that saving would stop (`null`
+when llama-swap cannot tell).
 
 ## What goes wrong
 
@@ -248,8 +249,10 @@ after.
   (`{cmd: ...}`) or with YAML anchors are not edited.
 - **400 on remove: something else refers to the model.** A group, profile or
   hook names it. Remove that first.
-- **A loaded model is stopped by a save.** The config is reloaded, and the
-  model starts with the new settings on its next request.
+- **A loaded model is stopped by a save that changes how it starts:** its
+  options, projector, files or `ttl`. It starts with the new settings on its
+  next request. A new name, description or capacity leaves it running, and
+  so do other models. See `guides/configuration/configuration-overview`.
 - **The capacity is not updated for you.** A larger context or a table moved
   between disk and RAM changes what the model takes. Set the value, or
   measure it.

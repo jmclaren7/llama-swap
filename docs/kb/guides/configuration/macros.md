@@ -4,7 +4,7 @@ summary: Global and per-model macros, environment variable macros, and the order
 category: guides
 tags: [macros, env, dry, substitution]
 config_keys: [macros, models.*.macros]
-updated: 2026-08-25
+updated: 2026-12-14
 ---
 
 # Reusing configuration with macros
@@ -59,6 +59,10 @@ models:
 - **Macros may reference other macros, but only ones defined before them.** A
   macro referring to a later definition does not resolve. This is the most
   common macro bug — reorder the definitions.
+- **`${PORT}` counts up from `startPort` in sorted model order when
+  llama-swap starts.** A reload keeps each model's port, so models that keep
+  running keep their address, and gives a new model the next free one. After
+  a restart the ports are counted in order again.
 
 ## Types are preserved
 

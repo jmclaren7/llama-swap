@@ -54,6 +54,10 @@ type baseRouter struct {
 	procCtx    context.Context
 	procCancel context.CancelFunc
 
+	// carry gives each process a lifetime of its own, so a config reload can
+	// hand it to the next router; see handover.go.
+	carry carry
+
 	handlerCh   chan scheduler.HandlerReq
 	cancelCh    chan scheduler.HandlerReq
 	shutdownCh  chan shutdownReq
@@ -354,6 +358,9 @@ func (b *baseRouter) handleShutdown(req shutdownReq) {
 
 	var wg sync.WaitGroup
 	for i, p := range b.processes {
+		if b.handedOff(i) {
+			continue
+		}
 		wg.Add(1)
 		go func(id string, p process.Process) {
 			defer wg.Done()
@@ -383,6 +390,7 @@ func (b *baseRouter) handleShutdown(req shutdownReq) {
 	// the process run-loop goroutines exit; they are already StateStopped, so
 	// this is a clean no-op kill rather than a forced teardown.
 	b.procCancel()
+	b.endLives()
 
 	req.respond <- nil
 }
