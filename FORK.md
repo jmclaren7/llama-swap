@@ -67,17 +67,23 @@ Files: `internal/modeldl/`, `internal/server/downloads.go`,
 `ui/src/lib/downloadsApi.test.ts`, `ui/src/routes/Downloads.svelte`,
 `docs/kb/guides/operations/downloading-models.md`.
 
-### Install llama.cpp from the web UI
+### Install inference servers from the web UI
 
-Opt-in `-engines-dir <directory>` flag that lets `/api/engines` and an Engines
-page install llama.cpp builds into that directory, switch between them and
-delete them. The page offers the stable release and the newest build, and
-recommends a variant from the detected hardware. A build comes only from the
-llama.cpp project's releases and is checked against the sha256 GitHub lists. It
-is used only after it ran here and, for a GPU build, found a GPU. A link named
-`current` points at the build in use, so a model's `cmd` stays the same over
-updates, and the build before is kept. Installed engines are offered first when
-a model is added.
+Opt-in `-engines-dir <directory>` flag that lets `/api/engines/{project}/...`
+and an Engines page install builds of llama.cpp, stable-diffusion.cpp and
+audio.cpp into that directory, switch between them and delete them. The page
+offers each project's stable and newest build, and recommends a variant from
+the detected hardware. A build comes only from the project's own releases and
+is checked against the sha256 GitHub lists. It is used only after it ran here
+(`--list-devices`) and, for a GPU build, found a GPU. A link named `current`
+points at the build in use, so a model's `cmd` stays the same over updates,
+and the build before is kept. Installed llama.cpp builds are offered first
+when a model is added.
+
+Each project publishes differently, and `internal/engines/projects.go` says
+how: tags (`b12977`, `master-1247-bb5af6a`, `v0.9.8`), archive names, zip or
+tarball, whether the archive has a top directory, and what `--list-devices`
+prints.
 
 Rationale: a new install needs an inference server before anything works, and
 getting one took a shell. It needs no root: GPU drivers and runtimes are named,
@@ -90,6 +96,7 @@ Files: `internal/engines/`, `internal/modeldl/diskfree.go`,
 `internal/server/addmodel.go`, `llama-swap.go`, `ui/src/App.svelte`,
 `ui/src/components/AppSidebar.svelte`, `ui/src/lib/enginesApi.ts`,
 `ui/src/lib/enginesApi.test.ts`, `ui/src/routes/Engines.svelte`,
+`ui/src/components/engines/EngineProjectCard.svelte`,
 `scripts/install.sh`, `scripts/uninstall.sh`, `README.md`,
 `docs/kb/guides/operations/installing-engines.md`,
 `docs/kb/guides/operations/downloading-models.md`.

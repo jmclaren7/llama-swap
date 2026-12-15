@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,9 +19,9 @@ import (
 const enginesDisabled = "start llama-swap with -engines-dir <directory> to install inference servers from here"
 
 // SetEngines lets the API install inference servers. Like downloads, an
-// install outlives config reloads, so the caller passes the same manager to
-// each server it builds.
-func (s *Server) SetEngines(m *engines.Manager) { s.engines.Store(m) }
+// install outlives config reloads, so the caller passes the same set to each
+// server it builds.
+func (s *Server) SetEngines(set *engines.Set) { s.engines.Store(set) }
 
 type apiInstalled struct {
 	engines.Installed
@@ -28,16 +29,29 @@ type apiInstalled struct {
 	UsedBy []string `json:"used_by"`
 }
 
+// apiProject is one inference server and what of it is installed.
+type apiProject struct {
+	Project string `json:"project"`
+	// For says which models it runs: text, images or speech.
+	For string `json:"for"`
+	// Server is the program a model's cmd starts.
+	Server string `json:"server"`
+	Repo   string `json:"repo"`
+	// Reason says why it cannot be installed on this machine, if it cannot.
+	Reason    string         `json:"reason,omitempty"`
+	Installed []apiInstalled `json:"installed"`
+	// Job is the install that runs, or the last one until it is dismissed.
+	Job *engines.Job `json:"job,omitempty"`
+}
+
 type apiEngines struct {
 	Enabled bool   `json:"enabled"`
 	Reason  string `json:"reason,omitempty"`
 	Dir     string `json:"dir,omitempty"`
 	// Platform is what builds are chosen for, such as linux/amd64.
-	Platform  string         `json:"platform,omitempty"`
-	FreeBytes *uint64        `json:"free_bytes,omitempty"`
-	Installed []apiInstalled `json:"installed"`
-	// Job is the install that runs, or the last one until it is dismissed.
-	Job *engines.Job `json:"job,omitempty"`
+	Platform  string       `json:"platform,omitempty"`
+	FreeBytes *uint64      `json:"free_bytes,omitempty"`
+	Projects  []apiProject `json:"projects"`
 }
 
 type apiVariant struct {
@@ -57,20 +71,41 @@ type apiRelease struct {
 }
 
 type apiReleases struct {
-	// Stable is the build of llama.cpp's latest version release, Newest its
-	// latest build. Newest is left out when they are the same or it could
-	// not be read.
+	// Stable is the build to take: for llama.cpp, that of its latest version
+	// release. Newest is the latest build, left out when it is the same or
+	// could not be read.
 	Stable apiRelease  `json:"stable"`
 	Newest *apiRelease `json:"newest,omitempty"`
 }
 
-// enginesManager answers the request itself when the feature is off.
+// enginesManager returns the manager of the project the request names. It
+// answers the request itself when there is none.
 func (s *Server) enginesManager(w http.ResponseWriter, r *http.Request) *engines.Manager {
-	m := s.engines.Load()
-	if m == nil {
+	set := s.engines.Load()
+	if set == nil {
 		swaputil.SendResponse(w, r, http.StatusForbidden, enginesDisabled)
+		return nil
+	}
+	m := set.Get(r.PathValue("project"))
+	if m == nil {
+		swaputil.SendResponse(w, r, http.StatusNotFound, "llama-swap installs "+projectKeys()+", not "+strconvQuote(r.PathValue("project")))
 	}
 	return m
+}
+
+func projectKeys() string {
+	keys := make([]string, 0, len(engines.Projects))
+	for _, p := range engines.Projects {
+		keys = append(keys, p.Key)
+	}
+	return strings.Join(keys, ", ")
+}
+
+func strconvQuote(s string) string {
+	if len(s) > 40 {
+		s = s[:40]
+	}
+	return strconv.Quote(s)
 }
 
 func (s *Server) enginesError(w http.ResponseWriter, r *http.Request, err error) {
@@ -141,22 +176,25 @@ func (s *Server) accelerators() []hw.Accelerator {
 }
 
 func (s *Server) handleAPIEngines(w http.ResponseWriter, r *http.Request) {
-	m := s.engines.Load()
-	if m == nil {
-		writeJSON(w, apiEngines{Reason: enginesDisabled, Installed: []apiInstalled{}})
+	set := s.engines.Load()
+	if set == nil || len(set.Managers()) == 0 {
+		writeJSON(w, apiEngines{Reason: enginesDisabled, Projects: []apiProject{}})
 		return
 	}
-	out := apiEngines{Enabled: true, Dir: m.Dir(), Platform: m.Platform(), Installed: []apiInstalled{}}
-	if reason := m.Supported(); reason != "" {
-		out.Enabled, out.Reason = false, reason
-	}
-	// Before the list, so that a job reported as done has its build in it.
-	out.Job = m.Job()
-	if free, ok := m.FreeBytes(); ok {
+	first := set.Managers()[0]
+	out := apiEngines{Enabled: true, Dir: set.Dir(), Platform: first.Platform(), Projects: []apiProject{}}
+	if free, ok := first.FreeBytes(); ok {
 		out.FreeBytes = &free
 	}
-	for _, v := range m.List() {
-		out.Installed = append(out.Installed, apiInstalled{v, s.modelsOnEngine(v.Server, "")})
+	for _, m := range set.Managers() {
+		p := m.Project()
+		project := apiProject{Project: p.Key, For: p.For, Server: p.Server, Repo: p.Repo, Reason: m.Supported(), Installed: []apiInstalled{}}
+		// Before the list, so that a job reported as done has its build in it.
+		project.Job = m.Job()
+		for _, v := range m.List() {
+			project.Installed = append(project.Installed, apiInstalled{v, s.modelsOnEngine(v.Server, "")})
+		}
+		out.Projects = append(out.Projects, project)
 	}
 	writeJSON(w, out)
 }
@@ -190,8 +228,8 @@ func (s *Server) handleAPIEngineReleases(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, out)
 }
 
-// handleAPIInstallEngine installs a build. The request names a variant and a
-// build of llama.cpp; where they come from is not for it to say.
+// handleAPIInstallEngine installs a build. The request names a project, a
+// variant and a build; where they come from is not for it to say.
 func (s *Server) handleAPIInstallEngine(w http.ResponseWriter, r *http.Request) {
 	m := s.enginesManager(w, r)
 	if m == nil {
@@ -212,7 +250,7 @@ func (s *Server) handleAPIInstallEngine(w http.ResponseWriter, r *http.Request) 
 		s.enginesError(w, r, err)
 		return
 	}
-	s.logs.ProxyLogs.Infof("engines: installing llama.cpp %s (%s)", job.Build, job.Variant)
+	s.logs.ProxyLogs.Infof("engines: installing %s %s (%s)", m.Project().Key, job.Build, job.Variant)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
 	_ = json.NewEncoder(w).Encode(job)
@@ -269,11 +307,19 @@ func (s *Server) handleAPICancelEngine(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// llamaManager is the manager of llama.cpp builds, or nil.
+func (s *Server) llamaManager() *engines.Manager {
+	if set := s.engines.Load(); set != nil {
+		return set.Get(engines.LlamaCpp.Key)
+	}
+	return nil
+}
+
 // llamaServers are the llama-server programs a new model can run: the
 // installed ones first, then those found on the machine.
 func (s *Server) llamaServers() []string {
 	found := findLlamaServers()
-	m := s.engines.Load()
+	m := s.llamaManager()
 	if m == nil {
 		return found
 	}

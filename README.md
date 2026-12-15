@@ -9,7 +9,7 @@ Upstream llama-swap serves many models from one address and is set up by editing
 
 What it adds:
 
-- **Install llama.cpp** for your GPU, update it, and go back to an earlier build.
+- **Install the inference servers** for your GPU: llama.cpp for text, stable-diffusion.cpp for images and audio.cpp for speech. Update them, and go back to an earlier build.
 - **Download models** from Hugging Face, with resume and checksum checks, and add them to the config.
 - **Change a model's settings** in a form: context size, GPU layers, speculative decoding, sampling, idle unload, and many more. You see the config text before it is written, and your comments and formatting stay.
 - **Image, speech and vision models:** their own options for stable-diffusion.cpp and audio.cpp, and a picker for vision projectors.
@@ -26,7 +26,7 @@ On Linux with systemd:
 curl -fsSL https://raw.githubusercontent.com/jmclaren7/llama-swap/main/scripts/install.sh | sh
 ```
 
-This installs the latest release, checks its checksum, and starts a service at <http://127.0.0.1:8080>. The web UI may edit the config, download models and install llama.cpp. Open **Engines** to install llama.cpp, then **Downloads** to get a first model. Run the installer again to update. The config is `/usr/share/llama-swap/config.yaml`.
+This installs the latest release, checks its checksum, and starts a service at <http://127.0.0.1:8080>. The web UI may edit the config, download models and install inference servers. Open **Engines** to install llama.cpp, then **Downloads** to get a first model. Run the installer again to update. The config is `/usr/share/llama-swap/config.yaml`.
 
 To use it from other machines, choose the address. Anyone who can reach it can then change the configuration, so set `apiKeys` in the config or limit access with a firewall:
 

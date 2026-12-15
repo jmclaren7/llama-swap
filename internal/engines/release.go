@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -22,12 +21,8 @@ var (
 	// running now.
 	ErrConflict = errors.New("conflict")
 	// ErrUpstream is GitHub not answering, or answering with something else.
-	ErrUpstream = errors.New("could not read llama.cpp's releases")
+	ErrUpstream = errors.New("could not read the releases")
 )
-
-// buildPattern is how llama.cpp tags the builds that carry programs. Its
-// version releases (v1.1.1) only point at one of them.
-var buildPattern = regexp.MustCompile(`^b[0-9]{1,9}$`)
 
 // Asset is a file of a release.
 type Asset struct {
@@ -37,20 +32,22 @@ type Asset struct {
 	SHA256 string
 }
 
-// Release is one llama.cpp build.
+// Release is one build of a project.
 type Release struct {
 	// Build is the tag, such as b12977.
 	Build string
 	// Version is the release the build was published as, such as v1.1.1.
-	// Most builds have none.
+	// Most llama.cpp builds have none.
 	Version   string
 	Published time.Time
 	Assets    []Asset
 }
 
-// Releases reads llama.cpp's releases from GitHub. Answers are kept for a
+// Releases reads a project's releases from GitHub. Answers are kept for a
 // while: GitHub allows 60 requests an hour without an account.
 type Releases struct {
+	// Project is whose releases they are; nil is llama.cpp.
+	Project *Project
 	// API is the repository's address in GitHub's API.
 	API  string
 	HTTP *http.Client
@@ -65,20 +62,29 @@ type cachedRelease struct {
 	at      time.Time
 }
 
-// NewReleases reads from the llama.cpp project itself.
-func NewReleases() *Releases {
+// NewReleases reads from the project's own repository.
+func NewReleases(p *Project) *Releases {
 	return &Releases{
-		API:  "https://api.github.com/repos/ggml-org/llama.cpp",
-		HTTP: &http.Client{},
-		Keep: 15 * time.Minute,
+		Project: p,
+		API:     "https://api.github.com/repos/" + p.Repo,
+		HTTP:    &http.Client{},
+		Keep:    15 * time.Minute,
 	}
 }
 
+func (r *Releases) project() *Project {
+	if r.Project == nil {
+		return LlamaCpp
+	}
+	return r.Project
+}
+
 type githubRelease struct {
-	Tag       string    `json:"tag_name"`
-	Draft     bool      `json:"draft"`
-	Published time.Time `json:"published_at"`
-	Assets    []struct {
+	Tag        string    `json:"tag_name"`
+	Draft      bool      `json:"draft"`
+	Prerelease bool      `json:"prerelease"`
+	Published  time.Time `json:"published_at"`
+	Assets     []struct {
 		Name   string `json:"name"`
 		URL    string `json:"browser_download_url"`
 		Size   int64  `json:"size"`
@@ -159,14 +165,15 @@ func (r *Releases) cached(key string, load func() (Release, error)) (Release, er
 
 // Build returns the build with the given tag.
 func (r *Releases) Build(ctx context.Context, build string) (Release, error) {
-	if !buildPattern.MatchString(build) {
-		return Release{}, fmt.Errorf("%w: %q is not a llama.cpp build, which looks like b12977", ErrInvalid, build)
+	p := r.project()
+	if !p.build.MatchString(build) {
+		return Release{}, fmt.Errorf("%w: %q is not a %s build, which looks like %s", ErrInvalid, build, p.Key, p.buildExample)
 	}
 	release, err := r.cached(build, func() (Release, error) {
 		var g githubRelease
 		if err := r.read(ctx, "/releases/tags/"+build, &g); err != nil {
 			if errors.Is(err, ErrNotFound) {
-				err = fmt.Errorf("%w: llama.cpp has no build %s", ErrNotFound, build)
+				err = fmt.Errorf("%w: %s has no build %s", ErrNotFound, p.Key, build)
 			}
 			return Release{}, err
 		}
@@ -186,50 +193,47 @@ func (r *Releases) Build(ctx context.Context, build string) (Release, error) {
 	return release, nil
 }
 
-// Stable returns the build of the latest version release. That release holds
-// no programs, only a file that names the build it was made from.
+// Stable returns the build to take: for llama.cpp, the one its latest
+// version release was made from.
 func (r *Releases) Stable(ctx context.Context) (Release, error) {
-	return r.cached("stable", func() (Release, error) {
-		var g githubRelease
-		if err := r.read(ctx, "/releases/latest", &g); err != nil {
-			return Release{}, err
-		}
-		if buildPattern.MatchString(g.Tag) {
-			return g.release(), nil
-		}
-		for _, a := range g.Assets {
-			if a.Name != "nightly-tag.txt" {
-				continue
-			}
-			data, err := r.get(ctx, a.URL, 64)
-			if err != nil {
-				return Release{}, err
-			}
-			release, err := r.Build(ctx, strings.TrimSpace(string(data)))
-			if err != nil {
-				return Release{}, err
-			}
-			release.Version = g.Tag
-			return release, nil
-		}
-		return Release{}, fmt.Errorf("%w: release %s does not say which build it is", ErrUpstream, g.Tag)
-	})
+	return r.cached("stable", func() (Release, error) { return r.project().stable(ctx, r) })
 }
 
 // Newest returns the latest build, which came out within hours and has had
-// no more testing than llama.cpp's own checks.
+// no more testing than the project's own checks.
 func (r *Releases) Newest(ctx context.Context) (Release, error) {
-	return r.cached("newest", func() (Release, error) {
-		var list []githubRelease
-		if err := r.read(ctx, "/releases?per_page=20", &list); err != nil {
+	return r.cached("newest", func() (Release, error) { return r.project().newest(ctx, r) })
+}
+
+// llamaStable is the build of llama.cpp's latest version release. That
+// release holds no programs, only a file that names the build it was made
+// from.
+func llamaStable(ctx context.Context, r *Releases) (Release, error) {
+	var g githubRelease
+	if err := r.read(ctx, "/releases/latest", &g); err != nil {
+		return Release{}, err
+	}
+	if r.project().build.MatchString(g.Tag) {
+		return g.release(), nil
+	}
+	for _, a := range g.Assets {
+		if a.Name != "nightly-tag.txt" {
+			continue
+		}
+		data, err := r.get(ctx, a.URL, 64)
+		if err != nil {
 			return Release{}, err
 		}
-		for _, g := range list {
-			// A build is listed before its files are all there.
-			if !g.Draft && buildPattern.MatchString(g.Tag) && len(variantsOf(g.release(), "linux", "amd64")) > 0 && len(variantsOf(g.release(), "darwin", "arm64")) > 0 {
-				return g.release(), nil
-			}
+		release, err := r.Build(ctx, strings.TrimSpace(string(data)))
+		if err != nil {
+			return Release{}, err
 		}
-		return Release{}, fmt.Errorf("%w: none of the latest releases has programs", ErrUpstream)
-	})
+		release.Version = g.Tag
+		return release, nil
+	}
+	return Release{}, fmt.Errorf("%w: release %s does not say which build it is", ErrUpstream, g.Tag)
+}
+
+func llamaNewest(ctx context.Context, r *Releases) (Release, error) {
+	return latestWithVariants(ctx, r)
 }

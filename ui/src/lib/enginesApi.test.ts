@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildName, engineJobPercent, isEngineJobActive, variantState, type EngineJob, type EnginesStatus } from "./enginesApi";
+import { buildName, compareBuilds, engineJobPercent, isEngineJobActive, variantState, type EngineJob, type EngineProject } from "./enginesApi";
 
 const job: EngineJob = { variant: "vulkan", label: "Vulkan", build: "b12977", state: "downloading", bytes_done: 50, bytes_total: 200 };
 
@@ -20,8 +20,11 @@ describe("engine installs", () => {
   });
 
   it("tells an update from a build that is there or older", () => {
-    const status: EnginesStatus = {
-      enabled: true,
+    const status: EngineProject = {
+      project: "llama.cpp",
+      for: "text",
+      server: "llama-server",
+      repo: "ggml-org/llama.cpp",
       installed: [
         {
           variant: "vulkan",
@@ -39,5 +42,11 @@ describe("engine installs", () => {
     expect(variantState(status, "vulkan", "b13000")).toBe("installed");
     expect(variantState(status, "vulkan", "b12977")).toBe("update");
     expect(variantState(status, "vulkan", "b9000")).toBe("older");
+  });
+
+  it("orders builds of every project by their numbers", () => {
+    const builds = ["b9999", "b12977", "v0.9.10", "v0.9.8", "v0.9.8-mr3-acemusic", "master-1247-bb5af6a", "master-999-999f489"];
+    builds.sort(compareBuilds);
+    expect(builds).toEqual(["b9999", "b12977", "master-999-999f489", "master-1247-bb5af6a", "v0.9.8", "v0.9.8-mr3-acemusic", "v0.9.10"]);
   });
 });
