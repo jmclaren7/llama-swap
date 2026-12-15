@@ -179,7 +179,9 @@ func audioVariants(release Release, goos, goarch string) []Variant {
 	var out []Variant
 	for _, a := range release.Assets {
 		m := audioAsset.FindStringSubmatch(a.Name)
-		if m == nil || m[1] != system || m[2] != arch || a.SHA256 == "" {
+		// A release may also hold the archives of a build for one model
+		// family, named after a longer tag.
+		if m == nil || m[1] != system || m[2] != arch || a.SHA256 == "" || !strings.HasPrefix(a.Name, "audio-"+release.Build+"-bin-") {
 			continue
 		}
 		out = append(out, Variant{Key: m[3], Assets: []Asset{a}})

@@ -90,9 +90,11 @@ func llamaVariants(release Release, goos, goarch string) []Variant {
 	return sortVariants(out)
 }
 
+// sortVariants orders variants for display and keeps the first of each key:
+// a variant is installed by its key, so two could not be told apart.
 func sortVariants(out []Variant) []Variant {
 	slices.SortStableFunc(out, func(a, b Variant) int { return rank(a.Key) - rank(b.Key) })
-	return out
+	return slices.CompactFunc(out, func(a, b Variant) bool { return a.Key == b.Key })
 }
 
 // Fits, from the one to take to one that has nothing to run on.

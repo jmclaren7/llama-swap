@@ -62,9 +62,15 @@ func TestEngines_ProjectVariants(t *testing.T) {
 		"audio-v0.9.8-bin-windows-x64-vulkan.zip",
 		"audio-v0.9.8-mr3-acemusic-bin-ubuntu-x64-vulkan.tar.gz",
 	)
+	audio.Build = "v0.9.8"
 	linux := audioVariants(audio, "linux", "amd64")
-	assert.Equal(t, []string{"vulkan", "vulkan", "cpu"}, keys(linux))
+	assert.Equal(t, []string{"vulkan", "cpu"}, keys(linux), "one offer for each, of this release's tag")
 	assert.Equal(t, "audio-v0.9.8-bin-ubuntu-x64-vulkan.tar.gz", linux[0].Assets[0].Name)
+	family := audio
+	family.Build = "v0.9.8-mr3-acemusic"
+	assert.Equal(t, "audio-v0.9.8-mr3-acemusic-bin-ubuntu-x64-vulkan.tar.gz", audioVariants(family, "linux", "amd64")[0].Assets[0].Name)
+	// Whatever a release holds, a key is offered once.
+	assert.Equal(t, []string{"vulkan"}, keys(sortVariants([]Variant{{Key: "vulkan", Assets: []Asset{{Name: "a"}}}, {Key: "vulkan", Assets: []Asset{{Name: "b"}}}})))
 	assert.Equal(t, []string{"metal"}, keys(audioVariants(audio, "darwin", "arm64")))
 	assert.Equal(t, []string{"cpu"}, keys(audioVariants(audio, "darwin", "amd64")))
 }
