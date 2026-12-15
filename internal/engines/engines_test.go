@@ -222,7 +222,7 @@ func TestEngines_Releases(t *testing.T) {
 
 func TestEngines_AssetWithoutChecksum(t *testing.T) {
 	r := Release{Build: "b1", Assets: []Asset{{Name: "llama-b1-bin-ubuntu-x64.tar.gz"}, {Name: "llama-b1-bin-ubuntu-cuda-13.5-x64.tar.gz", SHA256: "aa"}}}
-	assert.Empty(t, variantsOf(r, "linux", "amd64"), "nothing to check it against, or its libraries are missing")
+	assert.Empty(t, llamaVariants(r, "linux", "amd64"), "nothing to check it against, or its libraries are missing")
 }
 
 func TestEngines_Install(t *testing.T) {
@@ -342,7 +342,7 @@ func TestEngines_InstallRefusesAndCleansUp(t *testing.T) {
 	t.Run("cancelled", func(t *testing.T) {
 		_, m := start(t, goodServer)
 		reached := make(chan struct{})
-		m.try = func(ctx context.Context, _ string) ([]string, error) {
+		m.try = func(ctx context.Context, _ string, _ func(string) []string) ([]string, error) {
 			close(reached)
 			<-ctx.Done()
 			return nil, ctx.Err()
@@ -402,14 +402,14 @@ func TestEngines_UnpackStaysInside(t *testing.T) {
 			parent := t.TempDir()
 			dir := filepath.Join(parent, "out")
 			require.NoError(t, os.Mkdir(dir, 0o755))
-			assert.Error(t, unpack(bytes.NewReader(targz(t, entries...)), dir))
+			assert.Error(t, unpack(bytes.NewReader(targz(t, entries...)), dir, true))
 			around, _ := os.ReadDir(parent)
 			assert.Len(t, around, 1)
 			evil, _ := os.ReadDir(outside)
 			assert.Empty(t, evil)
 		})
 	}
-	assert.Error(t, unpack(strings.NewReader("not an archive"), t.TempDir()))
+	assert.Error(t, unpack(strings.NewReader("not an archive"), t.TempDir(), true))
 }
 
 func TestEngines_FetchGivesUp(t *testing.T) {

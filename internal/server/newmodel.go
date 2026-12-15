@@ -22,7 +22,7 @@ var findLlamaServers = engines.LlamaServers
 // server to start a new one with.
 func (s *Server) noLlamaServer() string {
 	const missing = "there is no model to copy yet, and llama-server was not found on this machine. "
-	if m := s.engines.Load(); m != nil && m.Supported() == "" {
+	if m := s.llamaManager(); m != nil && m.Supported() == "" {
 		return missing + "Install llama.cpp on the Engines page, or write the first model by hand"
 	}
 	return missing + "Install llama.cpp (https://github.com/ggml-org/llama.cpp/releases) so that llama-server is on the PATH of the account llama-swap runs as, or write the first model by hand"
