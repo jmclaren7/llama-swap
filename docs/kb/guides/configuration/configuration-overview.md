@@ -90,9 +90,9 @@ With `-watch-config`, llama-swap reloads the config when the file changes.
 
 A reload leaves a loaded model running when the settings that start it stay
 the same: `cmd`, `cmdStop`, `proxy`, `env`, `checkEndpoint`, `ttl`,
-`unloadTimeout`, `timeouts`, `disableKeepAlives`, `compat` and
-`useModelName`. Changing its name, description, aliases, capacities, filters
-or groups does not stop it. A model whose settings change, or that is gone
+`unloadTimeout`, `timeouts`, `disableKeepAlives`, `compat`, `useModelName`
+and `capabilities.disableAuto`. Changing its name, description, aliases,
+capacities, filters, other capabilities or groups does not stop it. A model whose settings change, or that is gone
 from the config, is stopped, and a changed one starts with its new settings
 on its next request. The log names the models a reload stopped.
 

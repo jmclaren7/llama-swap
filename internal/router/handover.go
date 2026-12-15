@@ -171,18 +171,26 @@ func (h *Handover) Stops() []string {
 // was handed on. The new router does not count it, so it could stop that
 // process to make room for another model before the request ends.
 func (h *Handover) Commit() {
-	if h == nil || len(h.taken) == 0 {
+	if h == nil || h.from == nil {
 		return
 	}
-	taken := h.taken
-	h.from.carry.handedOff.Store(&taken)
+	if len(h.taken) > 0 {
+		taken := h.taken
+		h.from.carry.handedOff.Store(&taken)
+	}
+	// The new router keeps h. Without this it would keep the old router too,
+	// which keeps the one before it, and so on for every reload.
+	h.from = nil
+	h.offers = nil
 }
 
 // sameProcess reports whether a process made with a can serve as one made
 // with b. It compares everything but the fields llama-swap reads elsewhere,
 // from the config of the moment, so that a field added to ModelConfig later
-// counts as a change until someone decides otherwise. useModelName counts:
-// what was detected about the upstream when it became ready depends on it.
+// counts as a change until someone decides otherwise.
+//
+// useModelName and capabilities.disableAuto count: what is found out about
+// the upstream depends on them, and that happens only when it starts.
 func sameProcess(a, b config.ModelConfig) bool {
 	return reflect.DeepEqual(processPart(a), processPart(b))
 }
@@ -199,7 +207,7 @@ func processPart(m config.ModelConfig) config.ModelConfig {
 	m.Macros = nil
 	m.Metadata = nil
 	m.SendLoadingState = nil
-	m.Capabilities = config.ModelCapConfig{}
+	m.Capabilities = config.ModelCapConfig{DisableAuto: m.Capabilities.DisableAuto}
 	m.HealthCheckTimeout = 0
 	return m
 }
