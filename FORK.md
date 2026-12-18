@@ -12,8 +12,8 @@ change is kept as one commit on top of it.
 
 - Upstream: https://github.com/mostlygeek/llama-swap
 - Tracked branch: `main`
-- Last rebase: 2026-12-12, onto upstream `ec7239b6` (`internal/config: reject a group member that is not a defined model (#1457)`)
-- Backup of the pre-rebase fork tip: branch `rebase-backup-2026-12-12` (`8657cc38`)
+- Last rebase: 2026-12-18, onto upstream `c19d6359` (`playground: cap the load test prompt textarea height (#1507)`), 20 commits after the previous base `ec7239b2`; upstream's newest release in it is `v284`
+- Backup of the pre-rebase fork tip: branch `rebase-backup-2026-12-18` (`a2889b0f`)
 
 ## Active changes
 
@@ -442,6 +442,26 @@ it says what a session leaves behind and what waits for the owner. Upstream's
 technical rules are kept. On a rebase, keep the fork's version and carry over
 new technical rules from upstream's.
 
+## Adaptations made in the 2026-12-18 rebase
+
+All 29 fork commits were kept. Three needed a hand:
+
+- Upstream added grant hooks (#1492), which gave `CreateAuthMiddleware` a
+  second argument on the line where the fork passes its cross-site guard to
+  `newRouteTable` (`internal/server/server.go`). Both are kept. The guard still
+  runs after auth and looks only at the `operator` grant and at whether the
+  page sent a key itself, so a grant hook that hands out `operator` by source
+  address does not open the fork's write routes to other sites.
+- Upstream rewrote the commit rules and the auth rule in its `AGENTS.md`
+  (#1502, #1497). The fork's `AGENTS.md` is kept, and its "Read first" table
+  now sends pull request drafts to `docs/development/commit-rules.md` and grant
+  checks (`authgrants.go`) to `docs/development/auth-system.md`.
+- `docs/kb/guides/configuration/configuration-overview.md`: both sides changed
+  the `updated` date; the fork's later date is kept.
+
+Upstream's commit rules now end a message with an `ai: <model>` line. The
+fork's commits have not followed that so far; whether to is the owner's call.
+
 ## Adaptations made in the 2026-12-12 rebase
 
 - Upstream moved routes to a grant-based router (`rt.handleFunc(path, grant, h)`,
@@ -456,13 +476,17 @@ new technical rules from upstream's.
 ## Superseded changes
 
 None. Upstream added alias validation (#1425, #1447, #1454) but no way to edit
-aliases, and no network/Tailscale address page.
+aliases, and no network/Tailscale address page. The 20 commits pulled in on
+2026-12-18 (auth grant hooks, the `skipCapture` grant, reasoning effort in
+`/v1/models`, Activity and Playground fixes, `wol-proxy -broadcast`) deliver
+none of the fork's changes. Upstream extended `internal/capcompat` but
+`LocalKey` there still hashes the port, so the fork's change stays.
 
 ## Undocumented changes
 
-None found. Before this rebase there was no FORK.md; intent was reconstructed
-from the two fork commits (`a5ccab2`, `8657cc3`), which account for the entire
-diff from the merge-base `866f043`.
+None found on 2026-12-18: every file that differs from upstream is named in
+this document. Before the 2026-12-12 rebase there was no FORK.md; intent was
+reconstructed from the two fork commits of that time (`a5ccab2`, `8657cc3`).
 
 ## GitHub workflows
 
@@ -475,6 +499,8 @@ repository's Actions settings, so their files stay unchanged:
 | `containers.yml`, `unified-docker*.yml` | build and publish upstream's images, daily |
 | `publish-chart.yml` | publishes upstream's Helm chart on every tag |
 | `closeinactive.yml` | closes quiet issues; here issues are the record of what is left to do |
+
+The 2026-12-18 rebase brought no new or changed workflow files.
 
 After a rebase, look for new workflows and switch off the ones that do not
 belong: `gh workflow list --all`, `gh workflow disable <file>`.
