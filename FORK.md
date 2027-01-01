@@ -12,8 +12,8 @@ change is kept as one commit on top of it.
 
 - Upstream: https://github.com/mostlygeek/llama-swap
 - Tracked branch: `main`
-- Last rebase: 2026-12-12, onto upstream `ec7239b6` (`internal/config: reject a group member that is not a defined model (#1457)`)
-- Backup of the pre-rebase fork tip: branch `rebase-backup-2026-12-12` (`8657cc38`)
+- Last rebase: 2027-01-01, onto upstream `3a2f487f` (`config: keep cached capabilities when ports shift (#1587)`), 50 commits after the base `main` had before, `ec7239b2`; upstream's newest release in it is `v287`
+- Backup of the pre-rebase fork tip: branch `rebase-backup-2027-01-01` (`a2889b0f`)
 
 ## Active changes
 
@@ -431,6 +431,63 @@ it says what a session leaves behind and what waits for the owner. Upstream's
 technical rules are kept. On a rebase, keep the fork's version and carry over
 new technical rules from upstream's.
 
+## Adaptations made in the 2027-01-01 rebase
+
+This continues the 2026-12-25 attempt below, which was not published to
+`main`, over 9 more upstream commits. 28 of the 29 fork commits were kept and
+one was dropped (see "Superseded changes"). What needed a hand:
+
+- `internal/config/macros.go`: upstream now records each model's `cmd` and
+  `proxy` before `${PORT}` is filled in (#1587), on the lines where the fork
+  takes the port from its own allocator. Both are kept. A model the reload
+  keeps has the same recorded text as before, so it still counts as unchanged.
+- `internal/server/reload_test.go`: `server.New` lost a parameter in #1521, and
+  the last attempt's tests still passed a value for it, which landed in the
+  fork's router options and crashed. The test calls now match.
+
+## Adaptations made in the 2026-12-25 rebase
+
+This continues the 2026-12-18 attempt below, which was not published to
+`main`. All 29 fork commits were kept. What needed a hand:
+
+- Config reload (`llama-swap.go`, `internal/server/server.go`). Upstream
+  replaced the shared pause state with locks kept in the store (#1521) and
+  moved the preload out of `server.New` into `StartPreload`, which runs after
+  the old server has stopped. `New` follows upstream and still takes the
+  fork's router options, so a reload keeps the models it does not change.
+- `internal/server/server.go`: `CreateAuthMiddleware` takes the UI sessions as
+  well (#1506), on the line where the fork passes its cross-site guard. Both
+  are kept.
+- Route table, its test and the sidebar's icon import: both sides added
+  entries; all are kept.
+
+Upstream's new `async.wait` model setting counts as a change that restarts the
+model on a reload, like any setting not listed in `processPart`. The
+configuration overview guide says so.
+
+Known gap: a background video or image job on a model that a reload keeps goes
+on running, but llama-swap forgets it (#56).
+
+## Adaptations made in the 2026-12-18 rebase
+
+All 29 fork commits were kept. Three needed a hand:
+
+- Upstream added grant hooks (#1492), which gave `CreateAuthMiddleware` a
+  second argument on the line where the fork passes its cross-site guard to
+  `newRouteTable` (`internal/server/server.go`). Both are kept. The guard still
+  runs after auth and looks only at the `operator` grant and at whether the
+  page sent a key itself, so a grant hook that hands out `operator` by source
+  address does not open the fork's write routes to other sites.
+- Upstream rewrote the commit rules and the auth rule in its `AGENTS.md`
+  (#1502, #1497). The fork's `AGENTS.md` is kept, and its "Read first" table
+  now sends pull request drafts to `docs/development/commit-rules.md` and grant
+  checks (`authgrants.go`) to `docs/development/auth-system.md`.
+- `docs/kb/guides/configuration/configuration-overview.md`: both sides changed
+  the `updated` date; the fork's later date is kept.
+
+Upstream's commit rules now end a message with an `ai: <model>` line. The
+fork's commits have not followed that so far; whether to is the owner's call.
+
 ## Adaptations made in the 2026-12-12 rebase
 
 - Upstream moved routes to a grant-based router (`rt.handleFunc(path, grant, h)`,
@@ -444,14 +501,22 @@ new technical rules from upstream's.
 
 ## Superseded changes
 
-None. Upstream added alias validation (#1425, #1447, #1454) but no way to edit
-aliases, and no network/Tailscale address page.
+- **Keep discovered capabilities when a model's port changes**
+  (`internal/capcompat/service.go`), dropped on 2027-01-01. Upstream
+  `3a2f487f` (#1587) does the same: `LocalKey` uses `ModelConfig.Hash`, which
+  hashes `cmd` and `proxy` with `${PORT}` left in. The fork replaced the
+  number after the fact; upstream's way also covers a port that is in the `cmd`
+  but not in the `proxy`. Keys with a port in them change, so capabilities
+  cached by an earlier build are found out again once.
+
+Nothing else. Upstream added alias validation (#1425, #1447, #1454) but no way
+to edit aliases, and no network/Tailscale address page.
 
 ## Undocumented changes
 
-None found. Before this rebase there was no FORK.md; intent was reconstructed
-from the two fork commits (`a5ccab2`, `8657cc3`), which account for the entire
-diff from the merge-base `866f043`.
+None found on 2026-12-18, 2026-12-25 or 2027-01-01: every file that differs from upstream is named in
+this document. Before the 2026-12-12 rebase there was no FORK.md; intent was
+reconstructed from the two fork commits of that time (`a5ccab2`, `8657cc3`).
 
 ## GitHub workflows
 
@@ -464,6 +529,9 @@ repository's Actions settings, so their files stay unchanged:
 | `containers.yml`, `unified-docker*.yml` | build and publish upstream's images, daily |
 | `publish-chart.yml` | publishes upstream's Helm chart on every tag |
 | `closeinactive.yml` | closes quiet issues; here issues are the record of what is left to do |
+
+The 2026-12-25 rebase brought no new workflow files. Upstream changed
+`unified-docker.yml` and `unified-docker-backend.yml`, which are off here.
 
 After a rebase, look for new workflows and switch off the ones that do not
 belong: `gh workflow list --all`, `gh workflow disable <file>`.
